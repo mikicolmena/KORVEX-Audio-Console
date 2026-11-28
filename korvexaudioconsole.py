@@ -13,10 +13,43 @@ from PyQt6.QtWidgets import (
     QSlider, QPushButton, QScrollArea, QFrame, QComboBox, QStackedWidget,
     QMessageBox, QLineEdit, QDialog, QDialogButtonBox, QInputDialog,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QSizePolicy, QListWidget, QListWidgetItem, QCheckBox
+    QSizePolicy, QListWidget, QListWidgetItem, QCheckBox, QPlainTextEdit
 )
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject, QThread, pyqtSlot, QSize
-from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QBrush, QIcon
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject, QThread, pyqtSlot, QSize, QUrl
+from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QBrush, QIcon, QDesktopServices
+
+# ======================================================================
+# INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
+# ======================================================================
+APP_NAME = "KORVEX Audio Console"
+APP_VERSION = "1.2.2"
+APP_AUTHOR = "mikicolmena"
+APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
+APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
+
+# Texto de la licencia MIT (la licencia exige incluirlo con el programa)
+LICENSE_TEXT = f"""MIT License
+
+Copyright (c) 2026 {APP_AUTHOR}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
 
 def log(tag: str, msg: str):
     print(f"[Korvex/{tag}] {msg}", flush=True)
@@ -99,7 +132,7 @@ QComboBox::drop-down {{ border: none; width: 22px; background: transparent; }}
 QComboBox::down-arrow {{ image: none; width: 0; height: 0; border-style: solid; border-width: 5px 5px 0 5px; border-color: {TEXT_MUTED} transparent transparent transparent; margin-right: 6px; }}
 QComboBox QAbstractItemView {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 6px; selection-background-color: {ACCENT}; color: {TEXT_MAIN}; outline: none; padding: 4px; }}
 
-QCheckBox {{ color: {TEXT_MAIN}; font-size: 10pt; spacing: 10px; padding: 4px; }}
+QCheckBox {{ color: {TEXT_MAIN}; font-size: 10pt; spacing: 10px; padding: 4px; background: transparent; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {BORDER_HOVER}; background: {PANEL_BG}; }}
 QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
@@ -224,15 +257,21 @@ class ChannelInfo:
 
 @dataclass
 class ProcessInfo:
+    """Una aplicación en la tabla. Si abre varios flujos de audio (los juegos
+    suelen abrir 2-5), se agrupan aquí y `index` es el del flujo principal."""
     index: int; name: str; binary: str; icon_name: str
     current_channel_sink_name: str; volume: int = 100; mute: bool = False
+    app_key: str = ""; icon_path: str = ""
+    stream_count: int = 1; mixed_channels: bool = False
 
 @dataclass
 class AppState:
     channels: Dict[str, ChannelInfo] = field(default_factory=dict)
     processes: List[ProcessInfo] = field(default_factory=list)
     physical_sinks: List[Dict[str, str]] = field(default_factory=list)
-    current_output_sink: str = ""
+    current_output_sink: str = ""        # salida que suena AHORA
+    preferred_output_sink: str = ""      # la elegida por el usuario (puede no estar conectada)
+    preferred_output_desc: str = ""
     system_channel_sink_name: str = ""
     assignments: Dict[str, str] = field(default_factory=dict)
 
@@ -278,6 +317,179 @@ def pretty_app_name(binary: str, fallback: str = "") -> str:
                 break
     src = src.replace("-", " ").replace("_", " ").strip()
     return src.title()
+
+# ======================================================================
+# IDENTIFICACIÓN DE APPS (Steam / Proton / Wine)
+# ======================================================================
+# Binarios que no dicen qué app hay detrás: con Proton/Wine TODOS los juegos se
+# ven como "wine64-preloader"; con Python/Java pasa lo mismo.
+GENERIC_BINARIES = {
+    "wine64-preloader", "wine-preloader", "wine", "wine64", "wineserver",
+    "proton", "pressure-vessel-wrap", "bwrap",
+    "python", "python3", "java", "mono", "node", "electron", "box64", "box86",
+}
+
+def is_generic_binary(binary: str) -> bool:
+    b = (binary or "").lower()
+    return b in GENERIC_BINARIES or re.fullmatch(r"python3\.\d+", b) is not None
+
+@dataclass
+class AppIdentity:
+    key: str             # clave estable: agrupa flujos y guarda la asignación
+    name: str            # nombre visible
+    binary: str          # binario real (clave de versiones anteriores)
+    icon_path: str = ""  # icono en disco (p. ej. el de Steam), si existe
+    steam_appid: str = ""
+
+class AppResolver:
+    """Averigua qué aplicación hay detrás de cada flujo de audio.
+    Para juegos de Steam (nativos o Proton) lee SteamAppId del entorno del
+    proceso y saca el nombre oficial y el icono de la biblioteca de Steam."""
+
+    STEAM_ENV_KEYS = (b"SteamAppId", b"STEAM_COMPAT_APP_ID", b"SteamGameId")
+    _HASH_ICON = re.compile(r"^[0-9a-f]{40}\.jpg$")
+
+    def __init__(self):
+        self._pid_appid: Dict[int, str] = {}
+        self._steam_info: Dict[str, tuple] = {}
+        self._steam_roots = self._find_steam_roots()
+        self._library_dirs: Optional[List[str]] = None
+
+    @staticmethod
+    def _find_steam_roots() -> List[str]:
+        cands = ["~/.local/share/Steam", "~/.steam/steam", "~/.steam/root",
+                 "~/.var/app/com.valvesoftware.Steam/data/Steam",
+                 "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+                 "~/snap/steam/common/.local/share/Steam"]
+        roots, seen = [], set()
+        for c in cands:
+            path = os.path.expanduser(c)
+            if not os.path.isdir(path): continue
+            rp = os.path.realpath(path)
+            if rp not in seen:
+                seen.add(rp); roots.append(rp)
+        return roots
+
+    @staticmethod
+    def _read_library_paths(root: str) -> List[str]:
+        try:
+            with open(os.path.join(root, "steamapps", "libraryfolders.vdf"),
+                      encoding="utf-8", errors="replace") as f:
+                txt = f.read()
+        except OSError:
+            return []
+        return [m.replace("\\\\", "\\") for m in re.findall(r'"path"\s+"([^"]+)"', txt)]
+
+    def _libraries(self) -> List[str]:
+        if self._library_dirs is None:
+            libs, seen = [], set()
+            for root in self._steam_roots:
+                for path in [root] + self._read_library_paths(root):
+                    rp = os.path.realpath(path)
+                    if rp not in seen and os.path.isdir(os.path.join(rp, "steamapps")):
+                        seen.add(rp); libs.append(rp)
+            self._library_dirs = libs
+        return self._library_dirs
+
+    def _steam_appid_of_pid(self, pid: int) -> str:
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = f.read().split(b"\0")
+        except OSError:
+            return ""
+        found = {}
+        for item in env:
+            k, _, v = item.partition(b"=")
+            if k in self.STEAM_ENV_KEYS: found[k] = v.decode(errors="replace")
+        for k in self.STEAM_ENV_KEYS:
+            v = found.get(k, "")
+            if v.isdigit() and v != "0": return v
+        return ""
+
+    def steam_info(self, appid: str) -> tuple:
+        """(nombre, ruta_icono) del juego; nombre vacío si no está instalado."""
+        if appid in self._steam_info: return self._steam_info[appid]
+        name = ""
+        for lib in self._libraries():
+            mf = os.path.join(lib, "steamapps", f"appmanifest_{appid}.acf")
+            try:
+                with open(mf, encoding="utf-8", errors="replace") as f: txt = f.read()
+            except OSError:
+                continue
+            m = re.search(r'"name"\s+"([^"]*)"', txt)
+            if m and m.group(1).strip():
+                name = m.group(1).strip(); break
+        info = (name, self._steam_icon(appid) if name else "")
+        self._steam_info[appid] = info
+        return info
+
+    def _steam_icon(self, appid: str) -> str:
+        # 1) El que instala Steam al crear accesos directos (buena resolución)
+        for base in ("~/.local/share/icons/hicolor", "/usr/share/icons/hicolor"):
+            for size in ("256x256", "128x128", "96x96", "64x64", "48x48", "32x32"):
+                path = os.path.expanduser(f"{base}/{size}/apps/steam_icon_{appid}.png")
+                if os.path.isfile(path): return path
+        # 2) El icono de la caché de la biblioteca (32x32, nombre = hash)
+        for root in self._steam_roots:
+            cache = os.path.join(root, "appcache", "librarycache")
+            old_style = os.path.join(cache, f"{appid}_icon.jpg")
+            if os.path.isfile(old_style): return old_style
+            try:
+                for fn in sorted(os.listdir(os.path.join(cache, appid))):
+                    if self._HASH_ICON.match(fn):
+                        return os.path.join(cache, appid, fn)
+            except OSError:
+                pass
+        return ""
+
+    @staticmethod
+    def _pid_matches(pid: int, binary: str) -> bool:
+        """El PID lo declara la propia app; si viene de otro espacio de PIDs
+        (flatpak, contenedores) podría señalar a otro proceso. Se valida que
+        el ejecutable de ese PID sea el mismo binario que dice el flujo."""
+        try:
+            exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        except OSError:
+            return False
+        exe = exe.removesuffix(" (deleted)").lower()
+        b = (binary or "").lower()
+        return not b or exe == b or exe.startswith(b) or b.startswith(exe)
+
+    def resolve(self, si) -> AppIdentity:
+        p = si.proplist
+        binary = (p.get("application.process.binary", "") or
+                  p.get("application.name", "") or si.name or "")
+        app_name = (p.get("application.name", "") or "").strip()
+        # Nota: pipewire.sec.pid NO sirve aquí: en clientes de pipewire-pulse es
+        # el PID del propio servidor pipewire-pulse, igual para todas las apps.
+        declared = p.get("application.process.id", "")
+        pid = int(declared) if declared.isdigit() else None
+        if pid is not None:
+            if pid not in self._pid_appid:
+                self._pid_appid[pid] = (self._steam_appid_of_pid(pid)
+                                        if self._pid_matches(pid, binary) else "")
+            appid = self._pid_appid[pid]
+            if appid:
+                sname, icon = self.steam_info(appid)
+                if sname:
+                    return AppIdentity(f"steam:{appid}", sname, binary, icon, appid)
+        if is_generic_binary(binary):
+            label = app_name or (p.get("node.name", "") or "").strip() or binary
+            if label.lower() == binary.lower():
+                label = pretty_app_name(binary)
+            return AppIdentity(f"app:{label}", label, binary)
+        return AppIdentity(binary, pretty_app_name(binary, si.name), binary)
+
+    def prune(self, live_pids: set):
+        for pid in list(self._pid_appid):
+            if pid not in live_pids: del self._pid_appid[pid]
+
+def pick_principal_stream(streams: list):
+    """Flujo principal de una app: el que está sonando (no pausado), dentro de
+    un canal del mezclador y, a igualdad, el más antiguo (índice más bajo:
+    suele ser el audio principal del juego; los siguientes son voz, UI…).
+    `streams` es una lista de (sink_input, canal)."""
+    return min(streams, key=lambda sc: (bool(sc[0].corked), sc[1] == "unknown", sc[0].index))
 
 # ======================================================================
 # PEAK READER — variante 1 (peak lineal + release rápido)
@@ -423,11 +635,15 @@ class AudioWorker(QObject):
         self._channel_volumes: Dict[str, int] = {}
         self._channel_mutes: Dict[str, bool] = {}
         self._auto_moved_sis: Dict[int, str] = {}
+        self._move_attempts: Dict[int, tuple] = {}   # si -> (intentos, último)
+        self._resolver = AppResolver()
         self._last_applied_vol: Dict[int, int] = {}
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
         self._original_default_sink_name: Optional[str] = None
+        self._active_output: str = ""      # dispositivo físico al que va el Master
+        self._poll_count = 0
         self._poll_timer: Optional[QTimer] = None
         self._peak_timer: Optional[QTimer] = None
         log("INIT", f"pw-metadata={_HAS_PW_METADATA} pactl={_HAS_PACTL} "
@@ -455,6 +671,8 @@ class AudioWorker(QObject):
         try:
             self.pulse = pulsectl.Pulse('korvex-worker')
             self._original_default_sink_name = self.pulse.server_info().default_sink_name
+            if (self._original_default_sink_name or "").startswith(("korvex_", self.CHANNEL_PREFIX)):
+                self._original_default_sink_name = None   # restos de una sesión anterior
             log("START", f"Default sink: {self._original_default_sink_name}")
             self._cleanup_ghost_modules()
             self._ensure_audio_graph()
@@ -489,9 +707,12 @@ class AudioWorker(QObject):
         acquired = self._ops_lock.acquire(timeout=2.0)
         if self.pulse:
             try:
-                if self._original_default_sink_name:
+                restore = self._original_default_sink_name
+                if not restore or not self._sink_exists(restore):
+                    restore = self._active_output
+                if restore:
                     try:
-                        so = self._get_sink_by_name(self._original_default_sink_name)
+                        so = self._get_sink_by_name(restore)
                         if so: self.pulse.default_set(so)
                     except Exception as e:
                         log("STOP", f"no se pudo restaurar el sink por defecto: {e}")
@@ -662,20 +883,54 @@ class AudioWorker(QObject):
                     f"source={sink_name}.monitor sink={self.MASTER_SINK_NAME} "
                     f"source_dont_move=true sink_dont_move=true", key)
 
+    def _pick_output_target(self, physical_names: List[str]) -> str:
+        """La salida elegida si está conectada; si no (p. ej. auriculares
+        Bluetooth apagados), un respaldo para no quedarse sin sonido."""
+        preferred = self.config.get("output_sink", "")
+        if preferred in physical_names: return preferred
+        for cand in (self._active_output, self._original_default_sink_name):
+            if cand and cand in physical_names: return cand
+        return physical_names[0] if physical_names else ""
+
     def _update_output_routing(self):
         if not self.pulse: return
+        phys = [s["name"] for s in self._get_physical_sinks_raw()]
+        target = self._pick_output_target(phys)
         self._unload_module("lb:master->output")
-        target = self.config.get("output_sink", "")
-        if not target:
-            phys = self._get_physical_sinks_raw()
-            if phys: target = phys[0]["name"]
-        if target and self._sink_exists(target):
-            self._load_module("module-loopback",
+        self._active_output = ""
+        if target:
+            mid = self._load_module("module-loopback",
                 f"source={self.MASTER_SINK_NAME}.monitor sink={target} "
                 f"source_dont_move=true sink_dont_move=true", "lb:master->output")
-            if self.config.get("output_sink") != target:
+            if mid is not None:
+                self._active_output = target
+            if not self.config.get("output_sink"):
+                # Primera vez: se guarda como preferida. Un respaldo temporal
+                # NO sobrescribe la preferencia del usuario.
                 self.config["output_sink"] = target
                 self._save_config()
+        preferred = self.config.get("output_sink", "")
+        if preferred and target and preferred != target:
+            log("OUTPUT", f"'{preferred}' no está conectada; usando '{target}' de respaldo")
+        elif not target:
+            log("OUTPUT", "No hay ningún dispositivo de salida físico disponible")
+
+    def _enforce_default_sink(self):
+        """Las apps deben entrar por un canal. Si la salida por defecto acaba en
+        el Master o en un dispositivo físico (WirePlumber la cambia sola al
+        desconectar/conectar auriculares), se devuelve a System."""
+        try:
+            current = self.pulse.server_info().default_sink_name or ""
+        except Exception as e:
+            log_once("POLL", f"server_info: {e}"); return
+        if current.startswith(self.CHANNEL_PREFIX): return
+        so = self._get_sink_by_name(f"{self.CHANNEL_PREFIX}system")
+        if so:
+            try:
+                self.pulse.default_set(so)
+                log("OUTPUT", f"Salida del sistema '{current}' -> System")
+            except Exception as e:
+                log_once("POLL", f"default_set: {e}")
 
     def _sink_exists(self, name):
         if not self.pulse: return False
@@ -869,11 +1124,11 @@ class AudioWorker(QObject):
         all_sinks_by_name = {s.name: s for s in all_sinks_list}
         self._sink_name_to_index = {s.name: s.index for s in all_sinks_list}
 
-        current_si_idx = {si.index for si in self.pulse.sink_input_list()}
-        for k in list(self._auto_moved_sis.keys()):
-            if k not in current_si_idx: del self._auto_moved_sis[k]
-        for k in list(self._last_applied_vol.keys()):
-            if k not in current_si_idx: del self._last_applied_vol[k]
+        sink_inputs = self.pulse.sink_input_list()
+        current_si_idx = {si.index for si in sink_inputs}
+        for d in (self._auto_moved_sis, self._last_applied_vol, self._move_attempts):
+            for k in list(d.keys()):
+                if k not in current_si_idx: del d[k]
 
         for sn in raw.keys():
             if sn not in self._peak_readers:
@@ -901,22 +1156,23 @@ class AudioWorker(QObject):
                 volume=vol, mute=mute, peak=min(1.0, peak), is_system=is_sys)
             if is_sys: state.system_channel_sink_name = sink_name
 
-        for si in self.pulse.sink_input_list():
+        groups: Dict[str, dict] = {}
+        live_pids = set()
+        now = time.time()
+        for si in sink_inputs:
             if self._is_our_loopback(si): continue
-            if self._should_ignore_sink_input(si): continue   # ✅ filtro nuevo
+            if self._should_ignore_sink_input(si): continue
             so = all_sinks_by_idx.get(si.sink)
             ch_sink = so.name if (so and so.name in raw) else "unknown"
-            binary = si.proplist.get("application.process.binary", "") or \
-                     si.proplist.get("application.name", si.name)
-            icon_name = si.proplist.get("application.icon_name", "") or ""
+            ident = self._resolver.resolve(si)
+            declared = si.proplist.get("application.process.id", "")
+            if declared.isdigit(): live_pids.add(int(declared))
+            g = groups.setdefault(ident.key, {"ident": ident, "streams": [],
+                "icon_name": si.proplist.get("application.icon_name", "") or ""})
+            g["streams"].append((si, ch_sink))
             # El estado viene en el propio objeto de sink_input_list(); no llamar a
             # pulse.sink_input_mute(idx) para "leer": con un argumento MUTEA la app.
-            app_vol = int(round(si.volume.value_flat * 100)) if si.volume else 100
             app_mute = bool(si.mute)
-            state.processes.append(ProcessInfo(
-                index=si.index, name=si.name, binary=binary, icon_name=icon_name,
-                current_channel_sink_name=ch_sink,
-                volume=app_vol, mute=app_mute))
 
             if ch_sink != "unknown":
                 target_vol = self._channel_volumes.get(ch_sink, 100)
@@ -932,26 +1188,61 @@ class AudioWorker(QObject):
                     except Exception as e:
                         if not _is_index_error(e): log_once("POLL", f"vol app: {e}")
 
-            if binary in assignments:
-                tv = assignments[binary]
-                ts = next((sn for sn, ci in raw.items()
-                           if ci["description"] == tv), None)
-                if ts:
-                    target_sink_name = raw[ts]["sink_name"]
-                    already = self._auto_moved_sis.get(si.index)
-                    if already != target_sink_name:
-                        if ch_sink != target_sink_name:
-                            if self._move_stream(si.index, target_sink_name):
-                                self._auto_moved_sis[si.index] = target_sink_name
-                                self._apply_volume_to_channel_apps(
-                                    target_sink_name,
-                                    self._channel_volumes.get(target_sink_name, 100),
-                                    self._channel_mutes.get(target_sink_name, False))
-                        else:
+            # Asignación: primero la de la app concreta (p. ej. steam:1144200);
+            # si no hay, la antigua por binario (p. ej. "wine64-preloader": Gaming
+            # sigue valiendo para todos los juegos de Proton sin asignación propia).
+            tv = assignments.get(ident.key)
+            if tv is None and ident.binary != ident.key:
+                tv = assignments.get(ident.binary)
+            target_sink_name = next((sn for sn, ci in raw.items()
+                                     if ci["description"] == tv), None) if tv else None
+            if target_sink_name:
+                if ch_sink == target_sink_name:
+                    self._auto_moved_sis[si.index] = target_sink_name
+                    self._move_attempts.pop(si.index, None)
+                else:
+                    # Se reintenta si algo (WirePlumber, el propio juego) lo saca
+                    # del canal, pero con límite para no pelearse indefinidamente.
+                    tries, last = self._move_attempts.get(si.index, (0, 0.0))
+                    if tries < 5 and now - last >= 1.5 * tries:
+                        self._move_attempts[si.index] = (tries + 1, now)
+                        if self._move_stream(si.index, target_sink_name):
                             self._auto_moved_sis[si.index] = target_sink_name
+                            self._apply_volume_to_channel_apps(
+                                target_sink_name,
+                                self._channel_volumes.get(target_sink_name, 100),
+                                self._channel_mutes.get(target_sink_name, False))
+                        if tries + 1 == 5:
+                            log("MOVE", f"{ident.name}: no se queda en {target_sink_name}; "
+                                        "otro programa lo está moviendo")
+
+        self._resolver.prune(live_pids)
+
+        # Salida física: seguir a la preferida cuando se conecta/desconecta
+        phys_names = [s.name for s in all_sinks_list
+                      if not s.name.startswith(self.CHANNEL_PREFIX)
+                      and s.name != self.MASTER_SINK_NAME]
+        if self._pick_output_target(phys_names) != self._active_output \
+                or (self._active_output and self._active_output not in phys_names):
+            self._update_output_routing()
+        self._poll_count += 1
+        if self._poll_count % 8 == 0:   # cada ~2 s basta
+            self._enforce_default_sink()
+        for key, g in groups.items():
+            ident = g["ident"]
+            psi, pch = pick_principal_stream(g["streams"])
+            state.processes.append(ProcessInfo(
+                index=psi.index, name=ident.name, binary=ident.binary,
+                icon_name=g["icon_name"], current_channel_sink_name=pch,
+                volume=int(round(psi.volume.value_flat * 100)) if psi.volume else 100,
+                mute=bool(psi.mute), app_key=key, icon_path=ident.icon_path,
+                stream_count=len(g["streams"]),
+                mixed_channels=len({ch for _, ch in g["streams"]}) > 1))
 
         state.physical_sinks = self._get_physical_sinks_raw()
-        state.current_output_sink = self.config.get("output_sink", "")
+        state.current_output_sink = self._active_output
+        state.preferred_output_sink = self.config.get("output_sink", "")
+        state.preferred_output_desc = self.config.get("output_sink_desc", "")
         state.assignments = assignments.copy()
         return state
 
@@ -1065,32 +1356,33 @@ class AudioWorker(QObject):
             log("ERROR", f"toggle_mute: {e}")
         finally: self._unlock()
 
-    @pyqtSlot(int, str)
-    def move_sink_input(self, si_index, target_sink_name):
+    @pyqtSlot(str, str)
+    def move_app(self, app_key, target_sink_name):
+        """Mueve TODOS los flujos de una app al canal y recuerda la asignación."""
         if not self._try_lock(timeout=1.0): return
         try:
-            if not self._sink_input_exists(si_index): return
-            binary = None
-            try:
-                for si in self.pulse.sink_input_list():
-                    if si.index == si_index:
-                        binary = si.proplist.get("application.process.binary", "") or \
-                                 si.proplist.get("application.name", "")
-                        break
-            except Exception: pass
-            if self._move_stream(si_index, target_sink_name):
-                self._auto_moved_sis[si_index] = target_sink_name
-                raw = self._get_current_channels_raw()
-                target_info = raw.get(target_sink_name)
-                if binary and target_info:
-                    self.config.setdefault("assignments", {})[binary] = target_info["description"]
-                    self._save_config()
+            raw = self._get_current_channels_raw()
+            target_info = raw.get(target_sink_name)
+            if not target_info: return
+            moved = 0
+            for si in self.pulse.sink_input_list():
+                if self._is_our_loopback(si) or self._should_ignore_sink_input(si):
+                    continue
+                if self._resolver.resolve(si).key != app_key:
+                    continue
+                self._move_attempts.pop(si.index, None)
+                if self._move_stream(si.index, target_sink_name):
+                    self._auto_moved_sis[si.index] = target_sink_name
+                    moved += 1
+            self.config.setdefault("assignments", {})[app_key] = target_info["description"]
+            self._save_config()
+            if moved:
                 self._apply_volume_to_channel_apps(
                     target_sink_name,
                     self._channel_volumes.get(target_sink_name, 100),
                     self._channel_mutes.get(target_sink_name, False))
         except Exception as e:
-            if not _is_index_error(e): log("ERROR", f"move: {e}")
+            if not _is_index_error(e): log("ERROR", f"move_app: {e}")
         finally: self._unlock()
 
     @pyqtSlot(str)
@@ -1263,9 +1555,11 @@ class AudioWorker(QObject):
                 raise ValueError("No se puede enrutar a canal virtual")
             if not self._sink_exists(sink_name):
                 raise ValueError("Sink no existe")
-            if self.config.get("output_sink") != sink_name:
-                self.config["output_sink"] = sink_name
-                self._save_config()
+            so = self._get_sink_by_name(sink_name)
+            self.config["output_sink"] = sink_name
+            self.config["output_sink_desc"] = so.description if so else sink_name
+            self._save_config()
+            if self._active_output != sink_name:
                 self._update_output_routing()
             self.operation_finished.emit(True, "Salida actualizada")
         except Exception as e:
@@ -1592,13 +1886,125 @@ class ChannelsPage(QWidget):
 # ======================================================================
 # APPS PAGE
 # ======================================================================
+class DesktopIconIndex:
+    """Encuentra el icono de una app como lo hace el menú de aplicaciones: por
+    sus archivos .desktop (Icon=…) y buscando ese icono en todos los temas y
+    en /usr/share/pixmaps. Hace falta porque muchas apps (Discord, por ejemplo)
+    no mandan icono en su flujo de audio, se llaman distinto que su icono
+    ("Discord" vs "discord") o solo lo instalan en pixmaps."""
+
+    ICON_EXTS = (".png", ".svg", ".xpm")
+    # Procesos auxiliares cuyo icono es el de su app principal
+    ALIASES = {"steamwebhelper": "steam", "chrome": "google-chrome",
+               "chromium-browser": "chromium", "spotify-launcher": "spotify"}
+
+    def __init__(self):
+        self._map: Optional[Dict[str, str]] = None
+        self._file_cache: Dict[str, str] = {}
+
+    @staticmethod
+    def _data_dirs() -> List[str]:
+        home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        dirs = [home] + (os.environ.get("XDG_DATA_DIRS") or
+                         "/usr/local/share:/usr/share").split(":")
+        dirs += [os.path.expanduser("~/.local/share/flatpak/exports/share"),
+                 "/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop"]
+        seen, res = set(), []
+        for d in dirs:
+            if d and d not in seen:
+                seen.add(d); res.append(d)
+        return res
+
+    @staticmethod
+    def _exec_names(exec_line: str) -> List[str]:
+        toks = [t.strip('"\'') for t in exec_line.split()]
+        toks = [t for t in toks if t and not t.startswith("%")]
+        while toks and (toks[0] == "env" or ("=" in toks[0] and not toks[0].startswith("/"))):
+            toks.pop(0)
+        if not toks: return []
+        names = [os.path.basename(toks[0])]
+        if names[0] == "flatpak" and "run" in toks:
+            rest = [t for t in toks[toks.index("run") + 1:] if not t.startswith("-")]
+            if rest: names += [rest[0], rest[0].rsplit(".", 1)[-1]]
+        return names
+
+    def _build(self):
+        m: Dict[str, str] = {}
+        for d in self._data_dirs():
+            appdir = os.path.join(d, "applications")
+            try:
+                files = [f for f in os.listdir(appdir) if f.endswith(".desktop")]
+            except OSError:
+                continue
+            for fn in sorted(files):
+                try:
+                    with open(os.path.join(appdir, fn), encoding="utf-8", errors="replace") as f:
+                        txt = f.read()
+                except OSError:
+                    continue
+                entry = txt.split("[Desktop Entry]", 1)[-1].split("\n[", 1)[0]
+                kv = {}
+                for line in entry.splitlines():
+                    k, sep, v = line.partition("=")
+                    if sep and k.strip() in ("Icon", "Exec", "StartupWMClass", "Name", "NoDisplay"):
+                        kv.setdefault(k.strip(), v.strip())
+                icon = kv.get("Icon")
+                if not icon: continue
+                desktop_id = fn[:-len(".desktop")]
+                keys = [desktop_id, desktop_id.rsplit(".", 1)[-1],
+                        kv.get("StartupWMClass", ""), kv.get("Name", "")]
+                keys += self._exec_names(kv.get("Exec", ""))
+                for k in keys:
+                    k = k.strip().lower()
+                    if k: m.setdefault(k, icon)   # el primer directorio (usuario) manda
+        self._map = m
+
+    def icon_value_for(self, *names: str) -> str:
+        """Valor Icon= del .desktop que corresponde a alguno de los nombres."""
+        if self._map is None: self._build()
+        names = [self.ALIASES.get((n or "").lower(), n) for n in names] + list(names)
+        for n in names:
+            v = self._map.get((n or "").strip().lower())
+            if v: return v
+        return ""
+
+    def find_icon_file(self, icon: str) -> str:
+        """Busca un nombre de icono como archivo: pixmaps, hicolor y cualquier
+        tema instalado (para iconos que el tema actual no tiene)."""
+        if not icon: return ""
+        if icon in self._file_cache: return self._file_cache[icon]
+        found = ""
+        if os.path.isabs(icon):
+            found = icon if os.path.isfile(icon) else ""
+        else:
+            import glob
+            bases = [os.path.join(d, "icons") for d in self._data_dirs()] + \
+                    [os.path.expanduser("~/.icons")]
+            patterns = [os.path.join(d, "pixmaps", icon + e)
+                        for d in self._data_dirs() for e in self.ICON_EXTS]
+            patterns += [os.path.join(b, "hicolor", "*", "apps", icon + e)
+                         for b in bases for e in self.ICON_EXTS]
+            patterns += [os.path.join(b, "*", "*", "apps", icon + e)
+                         for b in bases for e in (".svg", ".png")]
+            for pat in patterns:
+                hits = glob.glob(pat)
+                if hits:
+                    # el más grande (los nombres de carpeta llevan el tamaño)
+                    hits.sort(key=lambda h: [int(x) for x in re.findall(r"/(\d+)x\d+/", h)] or [0],
+                              reverse=True)
+                    found = hits[0]; break
+        self._file_cache[icon] = found
+        return found
+
+
 class ProcessTable(QTableWidget):
-    move_requested = pyqtSignal(int, str)
+    move_requested = pyqtSignal(str, str)   # (app_key, sink del canal)
     UNROUTED_LABEL = "— Fuera del mezclador —"
 
     def __init__(self):
         super().__init__()
         self._icon_cache: Dict[str, QIcon] = {}
+        self._desktop_icons = DesktopIconIndex()
 
         self.setColumnCount(3)
         self.setHorizontalHeaderLabels(["", "APLICACIÓN", "CANAL DE AUDIO"])
@@ -1620,49 +2026,73 @@ class ProcessTable(QTableWidget):
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.rows_map: Dict[int, int] = {}
-        self.combos: Dict[int, QComboBox] = {}
+        self.rows_map: Dict[str, int] = {}
+        self.combos: Dict[str, QComboBox] = {}
 
-    def _get_icon_for(self, binary: str, icon_name: str) -> QIcon:
-        key = binary or icon_name or "?"
+    def _icon_from_name(self, name: str) -> QIcon:
+        """Nombre de icono -> QIcon: tema actual (breeze, Adwaita…) y, si no
+        lo tiene, el archivo en pixmaps / hicolor / otros temas."""
+        if not name: return QIcon()
+        if os.path.isabs(name):
+            return QIcon(name) if os.path.isfile(name) else QIcon()
+        for n in dict.fromkeys((name, name.lower())):
+            ic = QIcon.fromTheme(n)
+            if not ic.isNull(): return ic
+        path = self._desktop_icons.find_icon_file(name) or \
+               self._desktop_icons.find_icon_file(name.lower())
+        return QIcon(path) if path else QIcon()
+
+    def _get_icon_for(self, binary: str, icon_name: str, icon_path: str = "",
+                      app_name: str = "") -> QIcon:
+        key = icon_path or f"{binary}|{icon_name}|{app_name}"
         if key in self._icon_cache:
             return self._icon_cache[key]
-        candidates = []
-        if icon_name: candidates.append(icon_name)
-        if binary: candidates.append(binary)
-        candidates += ["application-x-executable", "application-default-icon"]
-        for c in candidates:
-            ic = QIcon.fromTheme(c)
-            if not ic.isNull():
-                self._icon_cache[key] = ic
-                return ic
-        self._icon_cache[key] = QIcon()
-        return QIcon()
+        ic = QIcon(icon_path) if icon_path else QIcon()        # 1) Steam
+        if ic.isNull():                                        # 2) el que manda la app
+            ic = self._icon_from_name(icon_name)
+        if ic.isNull() and binary:                             # 3) tu tema, por binario
+            alias = DesktopIconIndex.ALIASES.get(binary.lower(), "")
+            for n in dict.fromkeys(x for x in (binary, binary.lower(), alias) if x):
+                ic = QIcon.fromTheme(n)
+                if not ic.isNull(): break
+        if ic.isNull():                                        # 4) su .desktop
+            ic = self._icon_from_name(
+                self._desktop_icons.icon_value_for(binary, app_name, icon_name))
+        if ic.isNull():                                        # 5) archivo por binario
+            ic = self._icon_from_name(binary)
+        if ic.isNull():                                        # 6) genérico
+            for c in ("application-x-executable", "application-default-icon"):
+                ic = QIcon.fromTheme(c)
+                if not ic.isNull(): break
+        self._icon_cache[key] = ic
+        return ic
 
     def update_state(self, state):
-        current = {p.index for p in state.processes}
-        existing = set(self.rows_map.keys())
-        for idx in existing - current:
-            row = self.rows_map.pop(idx)
-            self.removeRow(row); self.combos.pop(idx, None)
+        current = {p.app_key for p in state.processes}
+        gone = [k for k in self.rows_map if k not in current]
+        # Borrar de abajo arriba: si no, cada removeRow desplaza las filas siguientes
+        for row in sorted((self.rows_map[k] for k in gone), reverse=True):
+            self.removeRow(row)
+        for k in gone:
+            self.combos.pop(k, None)
         self.rows_map = {}
         for r in range(self.rowCount()):
             it = self.item(r, 0)
             if it is not None:
-                si = it.data(Qt.ItemDataRole.UserRole)
-                if si is not None: self.rows_map[si] = r
+                key = it.data(Qt.ItemDataRole.UserRole)
+                if key is not None: self.rows_map[key] = r
         ch_map = {sn: ci.name for sn, ci in state.channels.items()}
         for proc in state.processes:
-            row = self.rows_map.get(proc.index)
+            row = self.rows_map.get(proc.app_key)
             if row is None:
                 row = self.rowCount(); self.insertRow(row)
-                self.rows_map[proc.index] = row
-                self._setup_row(row, proc.index, ch_map)
+                self.rows_map[proc.app_key] = row
+                self._setup_row(row, proc.app_key, ch_map)
             self._update_row(row, proc, ch_map)
 
-    def _setup_row(self, row, si_index, ch_map):
+    def _setup_row(self, row, app_key, ch_map):
         it0 = QTableWidgetItem()
-        it0.setData(Qt.ItemDataRole.UserRole, si_index)
+        it0.setData(Qt.ItemDataRole.UserRole, app_key)
         it0.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         self.setItem(row, 0, it0)
 
@@ -1672,23 +2102,30 @@ class ProcessTable(QTableWidget):
         self.setItem(row, 1, it1)
 
         combo = QComboBox()
-        combo.setProperty("si_index", si_index)
+        combo.setProperty("app_key", app_key)
         self._fill_combo(combo, ch_map, unrouted=False)
         combo.setMinimumHeight(32); combo.setMaximumHeight(34)
         combo.currentIndexChanged.connect(self._on_combo_changed)
         self.setCellWidget(row, 2, combo)
-        self.combos[si_index] = combo
+        self.combos[app_key] = combo
 
     def _update_row(self, row, proc, ch_map):
-        icon = self._get_icon_for(proc.binary, proc.icon_name)
+        icon = self._get_icon_for(proc.binary, proc.icon_name, proc.icon_path, proc.name)
         self.item(row, 0).setIcon(icon)
         self.item(row, 0).setToolTip(proc.name)
 
-        pretty = pretty_app_name(proc.binary, proc.name)
-        self.item(row, 1).setText(pretty)
-        self.item(row, 1).setToolTip(proc.binary or proc.name)
+        self.item(row, 1).setText(proc.name)
+        tip = [proc.name]
+        if proc.app_key.startswith("steam:"):
+            tip.append(f"Steam · AppID {proc.app_key.split(':', 1)[1]}")
+        if proc.binary and proc.binary.lower() != proc.name.lower():
+            tip.append(f"Proceso: {proc.binary}")
+        if proc.stream_count > 1:
+            tip.append(f"{proc.stream_count} flujos de audio agrupados"
+                       + (" (en canales distintos)" if proc.mixed_channels else ""))
+        self.item(row, 1).setToolTip("\n".join(tip))
 
-        combo = self.combos.get(proc.index)
+        combo = self.combos.get(proc.app_key)
         if combo is not None:
             # Si la app suena directamente en un dispositivo físico (no en un canal
             # korvex_ch_*), se muestra así en vez de fingir un canal que no es.
@@ -1716,9 +2153,9 @@ class ProcessTable(QTableWidget):
     def _on_combo_changed(self, idx):
         combo = self.sender()
         if combo is None: return
-        si = combo.property("si_index")
+        key = combo.property("app_key")
         sn = combo.itemData(idx)
-        if si is not None and sn: self.move_requested.emit(si, sn)
+        if key and sn: self.move_requested.emit(key, sn)
 
 class AppsPage(QWidget):
     def __init__(self, worker):
@@ -1732,7 +2169,7 @@ class AppsPage(QWidget):
         hint.setObjectName("SubTitle"); h.addWidget(hint)
         l.addLayout(h)
         self.table = ProcessTable()
-        self.table.move_requested.connect(self.worker.move_sink_input)
+        self.table.move_requested.connect(self.worker.move_app)
         l.addWidget(self.table, 1)
 
     @pyqtSlot(object)
@@ -1755,8 +2192,13 @@ class OutputPage(QWidget):
         self.combo = QComboBox(); self.combo.setFixedHeight(46)
         self.combo.setStyleSheet(
             f"font-size: 11pt; font-weight: bold; background-color: {PANEL_BG};")
-        self.combo.currentIndexChanged.connect(self._on_change)
+        # activated (y no currentIndexChanged): también salta al elegir el
+        # elemento que ya se ve seleccionado, p. ej. para fijar el respaldo.
+        self.combo.activated.connect(self._on_change)
         l.addWidget(self.combo)
+        self.lbl_fallback = QLabel()
+        self.lbl_fallback.setObjectName("DangerWarn"); self.lbl_fallback.setWordWrap(True)
+        self.lbl_fallback.hide(); l.addWidget(self.lbl_fallback)
         info = QFrame(); info.setObjectName("ChannelStrip")
         il = QVBoxLayout(info); il.setContentsMargins(24, 20, 24, 20)
         lab = QLabel("ℹ️  Asigna cada app a un canal desde la pestaña Aplicaciones.")
@@ -1775,6 +2217,20 @@ class OutputPage(QWidget):
         if idx >= 0: self.combo.setCurrentIndex(idx)
         elif self.combo.count() > 0: self.combo.setCurrentIndex(0)
         self.combo.blockSignals(False)
+        pref = state.preferred_output_sink
+        if pref and state.current_output_sink and pref != state.current_output_sink:
+            name = state.preferred_output_desc or (
+                "Bluetooth" if pref.startswith("bluez_") else pref)
+            self.lbl_fallback.setText(
+                f"⚠️  Tu salida guardada ({name}) no está conectada. Mientras tanto suena por "
+                f"«{self.combo.currentText()}»; volverá sola al conectarla. "
+                f"Si prefieres quedarte con esta, elígela en la lista.")
+            self.lbl_fallback.show()
+        elif not state.current_output_sink:
+            self.lbl_fallback.setText("⚠️  No hay ningún dispositivo de salida conectado.")
+            self.lbl_fallback.show()
+        else:
+            self.lbl_fallback.hide()
 
     def _on_change(self, idx):
         if idx >= 0: self.set_output_requested.emit(self.combo.itemData(idx))
@@ -1804,7 +2260,55 @@ class SettingsPage(QWidget):
         self.chk_autostart.stateChanged.connect(self._on_autostart_toggled)
         cl.addWidget(self.chk_autostart)
         l.addWidget(card)
+        l.addWidget(self._build_about_card())
         l.addStretch()
+
+    def _build_about_card(self) -> QFrame:
+        card = QFrame(); card.setObjectName("ChannelStrip")
+        cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(10)
+
+        head = QHBoxLayout(); head.setSpacing(14)
+        icon = _get_app_icon()
+        if not icon.isNull():
+            # El logo es negro: va sobre una placa clara para que se vea en el tema oscuro
+            logo = QLabel(); logo.setPixmap(icon.pixmap(QSize(40, 40)))
+            logo.setFixedSize(56, 56); logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            logo.setStyleSheet(f"background-color: {TEXT_MAIN}; border-radius: 12px;")
+            head.addWidget(logo)
+        names = QVBoxLayout(); names.setSpacing(2)
+        lbl_name = QLabel(APP_NAME); lbl_name.setObjectName("SettingLabel")
+        lbl_ver = QLabel(f"Versión {APP_VERSION} · Parte del ecosistema KORVEX")
+        lbl_ver.setObjectName("SettingHint")
+        lbl_ver.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        names.addWidget(lbl_name); names.addWidget(lbl_ver)
+        head.addLayout(names, 1)
+        cl.addLayout(head)
+
+        legal = QLabel(f"{APP_COPYRIGHT}. Software libre bajo licencia MIT. "
+                       "Se ofrece «tal cual», sin garantía de ningún tipo.")
+        legal.setObjectName("SettingHint"); legal.setWordWrap(True)
+        cl.addWidget(legal)
+
+        btns = QHBoxLayout(); btns.setSpacing(10)
+        b_lic = QPushButton("Ver licencia"); b_lic.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_lic.clicked.connect(self._show_license)
+        b_src = QPushButton("Código fuente"); b_src.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_src.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(APP_REPO_URL)))
+        btns.addWidget(b_lic); btns.addWidget(b_src); btns.addStretch()
+        cl.addLayout(btns)
+        return card
+
+    def _show_license(self):
+        dlg = QDialog(self); dlg.setWindowTitle("Licencia"); dlg.resize(620, 520)
+        dl = QVBoxLayout(dlg); dl.setContentsMargins(24, 24, 24, 24); dl.setSpacing(14)
+        txt = QPlainTextEdit(LICENSE_TEXT); txt.setReadOnly(True)
+        txt.setStyleSheet(f"background-color: {PANEL_BG}; border: 1px solid {BORDER}; "
+                          f"border-radius: 8px; padding: 10px; color: {TEXT_MAIN}; "
+                          f"font-family: monospace; font-size: 9.5pt;")
+        dl.addWidget(txt, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        bb.rejected.connect(dlg.reject); dl.addWidget(bb)
+        dlg.exec()
 
     def _on_autostart_toggled(self, state):
         enabled = (state == Qt.CheckState.Checked.value) or (state == 2)
@@ -1891,7 +2395,8 @@ def main():
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
-    app.setApplicationName("KORVEX Audio Console")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
     # En Wayland el icono de la barra de tareas sale del .desktop con este nombre
     app.setDesktopFileName("korvex-audio-console")
 

@@ -3,7 +3,12 @@
 set -e
 
 PKG_NAME="korvex-audio-console"
-PKG_VERSION="1.1.0"
+# La versión se define una sola vez, en el código (APP_VERSION)
+PKG_VERSION="$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' korvexaudioconsole.py)"
+if [ -z "${PKG_VERSION}" ]; then
+    echo "❌ No se encontró APP_VERSION en korvexaudioconsole.py"
+    exit 1
+fi
 PKG_ARCH="all"
 BUILD_DIR="$(pwd)/build_deb"
 ROOT="${BUILD_DIR}/${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}"
