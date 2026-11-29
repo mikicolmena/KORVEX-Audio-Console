@@ -2857,6 +2857,28 @@ def _notify_running_instance() -> bool:
     sock.abort()   # basta con conectar: la otra instancia se muestra al recibirla
     return True
 
+def _other_korvex_process() -> Optional[int]:
+    """PID de otra KORVEX (también versiones anteriores, que no tienen el
+    socket de instancia única) en esta misma sesión, o None."""
+    me = os.getpid(); uid = os.getuid()
+    my_rt = (os.environ.get("XDG_RUNTIME_DIR") or "").encode()
+    scripts = (b"korvexaudioconsole.py", b"korvexstreamdeck.py")
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == me: continue
+        try:
+            if os.stat(f"/proc/{d}").st_uid != uid: continue
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+            if not any(a.endswith(sc) for a in args[:3] for sc in scripts): continue
+            if not os.path.basename(args[0]).startswith(b"python"): continue
+            with open(f"/proc/{d}/environ", "rb") as f:
+                env = f.read().split(b"\0")
+            if b"XDG_RUNTIME_DIR=" + my_rt in env:   # misma sesión de audio
+                return int(d)
+        except (OSError, ValueError):
+            continue
+    return None
+
 def _wait_for_audio_server(timeout: float = 20.0) -> Optional[Exception]:
     """Al iniciar sesión con autostart, la app puede arrancar antes que
     PipeWire: se espera un poco antes de dar error."""
@@ -2880,6 +2902,17 @@ def main():
 
     if _notify_running_instance():
         log("START", "Ya hay una ventana abierta: se muestra esa")
+        sys.exit(0)
+    other = _other_korvex_process()
+    if other is not None:
+        # Típico al actualizar: sigue abierta la versión anterior. Dos a la vez se
+        # borran los canales la una a la otra.
+        log("START", f"Ya hay otra KORVEX abierta (PID {other})")
+        app.setStyleSheet(STYLESHEET)
+        QMessageBox.warning(None, APP_NAME,
+            "KORVEX Audio Console ya se está ejecutando (probablemente una versión "
+            "anterior).\n\nCiérrala antes de abrir esta para no perder el enrutado "
+            "de tus apps.")
         sys.exit(0)
 
     icon = _get_app_icon()
