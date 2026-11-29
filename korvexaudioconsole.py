@@ -149,6 +149,28 @@ QLabel#SettingLabel {{ color: {TEXT_MAIN}; font-size: 11pt; font-weight: 600; }}
 QLabel#SettingHint {{ color: {TEXT_MUTED}; font-size: 9.5pt; }}
 """
 
+def combo_arrow_stylesheet() -> str:
+    """Flecha de los desplegables. El truco CSS de bordes (width:0 + bordes
+    transparentes) que había no funciona en Qt: se dibujaba una barra «▬».
+    Se genera un triángulo PNG del mismo color y tamaño (requiere QApplication)."""
+    try:
+        path = os.path.join(os.path.expanduser("~/.cache/korvex-audio-console"),
+                            "combo-arrow.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        from PyQt6.QtGui import QPixmap, QPolygonF
+        from PyQt6.QtCore import QPointF
+        pm = QPixmap(40, 20); pm.fill(Qt.GlobalColor.transparent)   # 4x: nítido en HiDPI
+        p = QPainter(pm); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(TEXT_MUTED))
+        p.drawPolygon(QPolygonF([QPointF(0, 0), QPointF(40, 0), QPointF(20, 20)]))
+        p.end()
+        if not pm.save(path, "PNG"): return ""
+        return ("QComboBox::down-arrow { image: url(\"%s\"); width: 10px; height: 5px; "
+                "border: none; margin-right: 6px; }" % path)
+    except Exception as e:
+        log("UI", f"flecha de desplegable: {e}")
+        return ""
+
 _HAS_PW_METADATA = shutil.which("pw-metadata") is not None
 _HAS_PACTL = shutil.which("pactl") is not None
 _HAS_PW_DUMP = shutil.which("pw-dump") is not None
@@ -2799,7 +2821,7 @@ def main():
     if not icon.isNull():
         app.setWindowIcon(icon)
 
-    app.setStyleSheet(STYLESHEET)
+    app.setStyleSheet(STYLESHEET + combo_arrow_stylesheet())
     migrate_legacy_install()
     err = _wait_for_audio_server()
     if err is not None:
