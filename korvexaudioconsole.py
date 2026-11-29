@@ -650,7 +650,6 @@ class AudioWorker(QObject):
     def __init__(self, config_path: str):
         super().__init__()
         self.config_path = config_path
-        self.config = self._load_config()
         self.pulse: Optional[pulsectl.Pulse] = None
         self._running = False; self._stopping = False; self._reconnecting = False
         self._reconnect_attempts = 0
@@ -662,10 +661,16 @@ class AudioWorker(QObject):
         self._sink_name_to_index: Dict[str, int] = {}
         self._channel_volumes: Dict[str, int] = {}
         self._channel_mutes: Dict[str, bool] = {}
+        # OJO: después de inicializar los dicts de arriba. Antes se cargaba al
+        # principio y la línea anterior lo machacaba: los volúmenes y mutes
+        # guardados nunca se restauraban (todo volvía al 100 % al reiniciar).
+        self.config = self._load_config()
         self._auto_moved_sis: Dict[int, str] = {}
         self._move_attempts: Dict[int, tuple] = {}   # si -> (intentos, último)
         self._resolver = AppResolver()
-        self._last_applied_vol: Dict[int, int] = {}
+        self._volume_checked: set = set()   # flujos ya revisados por _restore_app_volumes
+        self._last_sink_set: Dict[str, float] = {}   # sink -> cuándo le pusimos vol/mute
+        self._graph_ready_at = 0.0
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
@@ -761,13 +766,16 @@ class AudioWorker(QObject):
                 if real_idx is not None:
                     our = {self.MASTER_SINK_NAME} | {k.split(':', 1)[1]
                         for k in self._module_ids if k.startswith('sink:')}
+                    pend = self.config.setdefault("app_volume_restore", {})
                     for si in self.pulse.sink_input_list():
                         if self._is_our_loopback(si): continue
                         try:
                             so = self.pulse.sink_info(si.sink)
-                            if so.name in our:
-                                self.pulse.sink_input_move(si.index, real_idx)
+                            if so.name not in our: continue
+                            self._compensate_leaving_app(si, so.name, pend)
+                            self.pulse.sink_input_move(si.index, real_idx)
                         except Exception: pass   # la app puede haberse cerrado
+                    self._config_dirty = True
             except Exception as e:
                 log("STOP", f"error devolviendo apps a la salida real: {e}")
             finally:
@@ -778,6 +786,26 @@ class AudioWorker(QObject):
         self._flush_config()
         if acquired: self._ops_lock.release()
         self.finished.emit()
+
+    def _compensate_leaving_app(self, si, ch_sink: str, pend: dict):
+        """Al cerrar KORVEX las apps pasan directas al dispositivo físico y
+        perderían la atenuación de su canal (un canal al 20 % sonaría de golpe
+        al 100 %). Se baja la app lo mismo que bajaba el canal y se apunta para
+        deshacerlo la próxima vez que entre al mezclador."""
+        if self._should_ignore_sink_input(si): return
+        ch_vol = self._channel_volumes.get(ch_sink, 100)
+        ch_mute = bool(self._channel_mutes.get(ch_sink, False))
+        if ch_vol >= 100 and not ch_mute: return
+        cur_vol = int(round(si.volume.value_flat * 100)) if si.volume else 100
+        cur_mute = bool(si.mute)
+        # Volúmenes de Pulse: el producto de fracciones equivale a aplicar ambos
+        new_vol = int(round(cur_vol * ch_vol / 100.0))
+        new_mute = cur_mute or ch_mute
+        self._set_app_volume(self.pulse, si, new_vol, new_mute)
+        key = self._resolver.resolve(si).key
+        if key not in pend:   # varios flujos de la misma app: vale el primero
+            pend[key] = {"set": new_vol, "orig": cur_vol,
+                         "set_mute": new_mute, "orig_mute": cur_mute}
 
     @pyqtSlot()
     def _emit_peaks(self):
@@ -896,6 +924,10 @@ class AudioWorker(QObject):
                 if mid: ch_cfg["sink_name"] = sink_name
             else:
                 self._track_existing_sink_module(sink_name)
+        self._sink_name_to_index.clear()
+        for sn in self._get_current_channels_raw():
+            # Volumen y mute guardados -> sink (si no, tras reiniciar quedaba al 100 %)
+            self._apply_channel_sink_state(sn)
         self._recreate_channel_loopbacks()
         self._update_output_routing()
         try:
@@ -905,6 +937,7 @@ class AudioWorker(QObject):
             log("ERROR", f"default_set System: {e}")
         for sn in self._get_current_channels_raw().keys():
             self._start_peak_reader(sn)
+        self._graph_ready_at = time.time()
         self._save_config()
 
     def _recreate_channel_loopbacks(self):
@@ -1075,30 +1108,92 @@ class AudioWorker(QObject):
                 if not s.name.startswith(self.CHANNEL_PREFIX)
                 and s.name != self.MASTER_SINK_NAME]
 
-    def _apply_volume_to_channel_apps(self, channel_sink_name: str, volume: int, mute: bool):
-        if not self.pulse: return 0
-        target_idx = self._get_sink_index(channel_sink_name)
-        if target_idx is None: return 0
-        count = 0
+    # ------------------------------------------------------------------
+    # MODELO DE VOLUMEN
+    # El fader y el MUTE de un canal actúan SOLO sobre su sink (korvex_ch_*).
+    # Antes se aplicaban también a cada app: el volumen contaba dos veces
+    # (30 % sonaba como 9 %) y, tras reiniciar, el sink volvía al 100 % y el
+    # canal sonaba de golpe más fuerte. El volumen propio de cada app ya no
+    # se toca (salvo para deshacer lo que hicieron versiones anteriores o el
+    # cierre de la app; ver _restore_app_volumes).
+    # ------------------------------------------------------------------
+    def _apply_channel_sink_state(self, sink_name: str):
+        """Pone el sink del canal al volumen/mute guardados."""
+        if not self.pulse or sink_name not in self._channel_volumes: return
+        idx = self._get_sink_index(sink_name)
+        if idx is None: return
         try:
-            for si in self.pulse.sink_input_list():
-                if self._is_our_loopback(si): continue
-                if self._should_ignore_sink_input(si): continue
-                if si.sink != target_idx: continue
-                n = 2
-                if si.volume and si.volume.values: n = len(si.volume.values)
-                try:
-                    self.pulse.sink_input_volume_set(si.index,
-                        pulsectl.PulseVolumeInfo([volume/100.0]*n))
-                    self.pulse.sink_input_mute(si.index, mute)
-                    self._last_applied_vol[si.index] = volume
-                    count += 1
-                except Exception as e:
-                    # La app puede haberse cerrado justo ahora: no es un error real
-                    if not _is_index_error(e): log("ERROR", f"vol app {si.index}: {e}")
+            info = self.pulse.sink_info(idx)
+            n = len(info.volume.values) if info.volume and info.volume.values else 2
+            vol = self._channel_volumes.get(sink_name, 100) / 100.0
+            self._last_sink_set[sink_name] = time.time()
+            self.pulse.sink_volume_set(idx, pulsectl.PulseVolumeInfo([vol] * n))
+            self.pulse.sink_mute(idx, bool(self._channel_mutes.get(sink_name, False)))
         except Exception as e:
-            log("ERROR", f"apply_volume {channel_sink_name}: {e}")
-        return count
+            if not _is_index_error(e): log("ERROR", f"vol/mute {sink_name}: {e}")
+
+    def _sync_channel_from_sink(self, sink_name: str, so, now: float):
+        """Compara el sink con lo guardado. Nada más crear los sinks, WirePlumber
+        les pone el último volumen que recuerda: durante unos segundos manda lo
+        guardado. Después, un cambio hecho fuera (control de volumen de KDE,
+        pavucontrol…) se adopta para que el fader lo refleje."""
+        # OJO: pulse.sink_mute(idx) con un solo argumento MUTEA: el estado se
+        # lee siempre del objeto sink.
+        svol = max(0, min(100, int(round(so.volume.value_flat * 100)))) if so.volume else 100
+        smute = bool(so.mute)
+        if sink_name not in self._channel_volumes:
+            self._channel_volumes[sink_name] = svol
+            self._channel_mutes[sink_name] = smute
+            self._save_config(); return
+        want_vol = self._channel_volumes[sink_name]
+        want_mute = bool(self._channel_mutes.get(sink_name, False))
+        if svol == want_vol and smute == want_mute: return
+        if now - max(self._graph_ready_at, self._last_sink_set.get(sink_name, 0.0)) < 5.0:
+            self._apply_channel_sink_state(sink_name)
+        else:
+            log("VOLUME", f"{sink_name}: cambiado desde fuera -> {svol}%"
+                          f"{' (mute)' if smute else ''}")
+            self._channel_volumes[sink_name] = svol
+            self._channel_mutes[sink_name] = smute
+            self._save_config()
+
+    @staticmethod
+    def _set_app_volume(pulse, si, vol_pct: Optional[int] = None, mute: Optional[bool] = None):
+        if vol_pct is not None:
+            n = len(si.volume.values) if si.volume and si.volume.values else 2
+            pulse.sink_input_volume_set(si.index,
+                pulsectl.PulseVolumeInfo([max(0, vol_pct) / 100.0] * n))
+        if mute is not None:
+            pulse.sink_input_mute(si.index, bool(mute))
+
+    def _restore_app_volumes(self, si, key: str, ch_sink: str, done: set):
+        """Deshace, una sola vez por app, cambios de volumen que no son del
+        usuario: (1) al cerrar KORVEX se bajó la app para que siguiera sonando
+        igual fuera del mezclador; (2) versiones <= 1.2.2 copiaban el volumen
+        del canal en cada app. Si el usuario cambió ese volumen, se respeta."""
+        cur_vol = int(round(si.volume.value_flat * 100)) if si.volume else 100
+        cur_mute = bool(si.mute)
+        pend = self.config.get("app_volume_restore", {})
+        entry = pend.get(key)
+        if entry is not None:
+            new_vol = entry["orig"] if abs(cur_vol - entry["set"]) <= 1 else None
+            new_mute = (entry["orig_mute"] if cur_mute == entry["set_mute"]
+                        and entry["set_mute"] != entry["orig_mute"] else None)
+            if new_vol is not None or new_mute is not None:
+                self._set_app_volume(self.pulse, si, new_vol, new_mute)
+                log("VOLUME", f"{key}: volumen de la app restaurado ({cur_vol}% -> {new_vol}%)")
+            done.add(("restore", key))
+            return
+        legacy = self.config.get("legacy_channel_volumes")
+        if legacy is None or key in self.config.get("legacy_fixed", []): return
+        lv = legacy.get(ch_sink)
+        if lv is None: return
+        new_vol = 100 if (lv["vol"] != 100 and abs(cur_vol - lv["vol"]) <= 1) else None
+        new_mute = False if (lv["mute"] and cur_mute) else None
+        if new_vol is not None or new_mute is not None:
+            self._set_app_volume(self.pulse, si, new_vol, new_mute)
+            log("VOLUME", f"{key}: volumen de la app normalizado ({cur_vol}% -> 100%)")
+        done.add(("legacy", key))
 
     def _poll_loop(self):
         if not self._running or self._stopping or self._reconnecting: return
@@ -1131,7 +1226,7 @@ class AudioWorker(QObject):
         # si se conservan, un flujo nuevo con un índice reutilizado heredaría el
         # estado de otro (p. ej. no se le aplicaría el volumen del canal).
         self._sink_name_to_index.clear(); self._auto_moved_sis.clear()
-        self._last_applied_vol.clear(); self._move_attempts.clear()
+        self._volume_checked.clear(); self._move_attempts.clear()
         try: self.peaks_updated.emit({sn: 0.0 for sn in self._channel_volumes})
         except Exception: pass
         log("PULSE", "Conexión perdida con el servidor de audio; reconectando…")
@@ -1167,6 +1262,7 @@ class AudioWorker(QObject):
 
     def _collect_state(self):
         state = AppState()
+        now = time.time()
         all_sinks_list = self.pulse.sink_list()   # una sola consulta por sondeo
         raw = self._get_current_channels_raw(all_sinks_list)
         assignments = self.config.get("assignments", {})
@@ -1176,7 +1272,7 @@ class AudioWorker(QObject):
 
         sink_inputs = self.pulse.sink_input_list()
         current_si_idx = {si.index for si in sink_inputs}
-        for d in (self._auto_moved_sis, self._last_applied_vol, self._move_attempts):
+        for d in (self._auto_moved_sis, self._move_attempts):
             for k in list(d.keys()):
                 if k not in current_si_idx: del d[k]
 
@@ -1184,17 +1280,11 @@ class AudioWorker(QObject):
             self._start_peak_reader(sn)   # arranca o relanza si parec murió
 
         for sink_name, info in raw.items():
+            so = all_sinks_by_name.get(sink_name)
+            if so is not None:
+                self._sync_channel_from_sink(sink_name, so, now)
             vol = self._channel_volumes.get(sink_name, 100)
             mute = self._channel_mutes.get(sink_name, False)
-            if sink_name not in self._channel_volumes:
-                so = all_sinks_by_name.get(sink_name)
-                if so:
-                    # OJO: pulse.sink_mute(idx) con un solo argumento MUTEA (mute=True
-                    # por defecto). El estado se lee siempre del objeto sink.
-                    vol = int(round(so.volume.value_flat * 100)) if so.volume else 100
-                    mute = bool(so.mute)
-                    self._channel_volumes[sink_name] = vol
-                    self._channel_mutes[sink_name] = mute
             with self._peak_lock:
                 peak = self._peak_cache.get(sink_name, 0.0)
             if mute or vol == 0: peak = 0.0
@@ -1206,8 +1296,9 @@ class AudioWorker(QObject):
             if is_sys: state.system_channel_sink_name = sink_name
 
         groups: Dict[str, dict] = {}
+        restore_done: set = set()
+        self._volume_checked &= current_si_idx
         live_pids = set()
-        now = time.time()
         for si in sink_inputs:
             if self._is_our_loopback(si): continue
             if self._should_ignore_sink_input(si): continue
@@ -1219,23 +1310,13 @@ class AudioWorker(QObject):
             g = groups.setdefault(ident.key, {"ident": ident, "streams": [],
                 "icon_name": si.proplist.get("application.icon_name", "") or ""})
             g["streams"].append((si, ch_sink))
-            # El estado viene en el propio objeto de sink_input_list(); no llamar a
-            # pulse.sink_input_mute(idx) para "leer": con un argumento MUTEA la app.
-            app_mute = bool(si.mute)
-
-            if ch_sink != "unknown":
-                target_vol = self._channel_volumes.get(ch_sink, 100)
-                target_mute = self._channel_mutes.get(ch_sink, False)
-                if self._last_applied_vol.get(si.index) != target_vol or app_mute != target_mute:
-                    try:
-                        n = 2
-                        if si.volume and si.volume.values: n = len(si.volume.values)
-                        self.pulse.sink_input_volume_set(si.index,
-                            pulsectl.PulseVolumeInfo([target_vol/100.0]*n))
-                        self.pulse.sink_input_mute(si.index, target_mute)
-                        self._last_applied_vol[si.index] = target_vol
-                    except Exception as e:
-                        if not _is_index_error(e): log_once("POLL", f"vol app: {e}")
+            # OJO: el estado (volumen/mute) se lee del objeto de sink_input_list();
+            # pulse.sink_input_mute(idx) con un solo argumento MUTEA la app.
+            if ch_sink != "unknown" and si.index not in self._volume_checked:
+                self._volume_checked.add(si.index)
+                try: self._restore_app_volumes(si, ident.key, ch_sink, restore_done)
+                except Exception as e:
+                    if not _is_index_error(e): log_once("VOLUME", f"{ident.key}: {e}")
 
             # Asignación: primero la de la app concreta (p. ej. steam:1144200);
             # si no hay, la antigua por binario (p. ej. "wine64-preloader": Gaming
@@ -1257,15 +1338,18 @@ class AudioWorker(QObject):
                         self._move_attempts[si.index] = (tries + 1, now)
                         if self._move_stream(si.index, target_sink_name):
                             self._auto_moved_sis[si.index] = target_sink_name
-                            self._apply_volume_to_channel_apps(
-                                target_sink_name,
-                                self._channel_volumes.get(target_sink_name, 100),
-                                self._channel_mutes.get(target_sink_name, False))
                         if tries + 1 == 5:
                             log("MOVE", f"{ident.name}: no se queda en {target_sink_name}; "
                                         "otro programa lo está moviendo")
 
         self._resolver.prune(live_pids)
+        if restore_done:
+            pend = self.config.get("app_volume_restore", {})
+            fixed = self.config.setdefault("legacy_fixed", [])
+            for kind, key in restore_done:
+                if kind == "restore": pend.pop(key, None)
+                elif key not in fixed: fixed.append(key)
+            self._save_config()
 
         # Salida física: seguir a la preferida cuando se conecta/desconecta
         phys_names = [s.name for s in all_sinks_list
@@ -1313,13 +1397,38 @@ class AudioWorker(QObject):
                 try: shutil.copy2(fpath, backup)
                 except Exception: backup = "(no se pudo copiar)"
                 log("ERROR", f"config.json ilegible ({e}). Copia en {backup}")
+        # Valores sanos aunque el JSON se haya editado a mano
+        vols, mutes = {}, {}
+        for sn, v in (default.get("channel_volumes") or {}).items():
+            try: vols[str(sn)] = max(0, min(100, int(v)))
+            except (TypeError, ValueError): pass
+        for sn, m in (default.get("channel_mutes") or {}).items():
+            mutes[str(sn)] = bool(m)
+        if not isinstance(default.get("assignments"), dict): default["assignments"] = {}
+        if not isinstance(default.get("channels"), list): default["channels"] = []
+        default["channels"] = [c for c in default["channels"]
+                               if isinstance(c, dict) and isinstance(c.get("name"), str)]
+        if not isinstance(default.get("app_volume_restore"), dict):
+            default["app_volume_restore"] = {}
         if not any(c.get("name") == self.SYSTEM_CHANNEL_VISIBLE_NAME
                    for c in default.get("channels", [])):
             default.setdefault("channels", []).insert(0,
                 {"name": self.SYSTEM_CHANNEL_VISIBLE_NAME,
                  "sink_name": f"{self.CHANNEL_PREFIX}system"})
-        self._channel_volumes = default.get("channel_volumes", {})
-        self._channel_mutes = default.get("channel_mutes", {})
+        self._channel_volumes, self._channel_mutes = vols, mutes
+        if default.get("volume_model") != 2:
+            # Config de una versión <= 1.2.2: esas versiones copiaban el volumen
+            # del canal en cada app. Se apunta qué tenía cada canal para devolver
+            # esas apps al 100 % cuando aparezcan (ver _restore_app_volumes).
+            default["legacy_channel_volumes"] = {
+                sn: {"vol": int(self._channel_volumes.get(sn, 100)),
+                     "mute": bool(self._channel_mutes.get(sn, False))}
+                for sn in set(self._channel_volumes) | set(self._channel_mutes)
+                if int(self._channel_volumes.get(sn, 100)) != 100
+                or self._channel_mutes.get(sn, False)}
+            default["volume_model"] = 2
+            self._config_dirty = True
+        default.setdefault("app_volume_restore", {})
         return default
 
     def _save_config(self):
@@ -1370,19 +1479,10 @@ class AudioWorker(QObject):
     def set_volume(self, sink_name, volume):
         if not self._try_lock(timeout=2.0): return
         try:
+            volume = max(0, min(100, int(volume)))
             self._channel_volumes[sink_name] = volume
             self._save_config()
-            self._apply_volume_to_channel_apps(sink_name, volume,
-                self._channel_mutes.get(sink_name, False))
-            idx = self._get_sink_index(sink_name)
-            if idx is not None:
-                info = self.pulse.sink_info(idx)
-                n = len(info.volume.values) if info.volume and info.volume.values else 2
-                try:
-                    self.pulse.sink_volume_set(idx,
-                        pulsectl.PulseVolumeInfo([volume/100.0]*n))
-                except Exception as e:
-                    log("ERROR", f"sink_volume_set {sink_name}: {e}")
+            self._apply_channel_sink_state(sink_name)
         except Exception as e:
             log("ERROR", f"set_volume: {e}")
         finally: self._unlock()
@@ -1393,14 +1493,9 @@ class AudioWorker(QObject):
         try:
             new_mute = not self._channel_mutes.get(sink_name, False)
             self._channel_mutes[sink_name] = new_mute
+            self._channel_volumes.setdefault(sink_name, 100)
             self._save_config()
-            self._apply_volume_to_channel_apps(
-                sink_name, self._channel_volumes.get(sink_name, 100), new_mute)
-            idx = self._get_sink_index(sink_name)
-            if idx is not None:
-                try: self.pulse.sink_mute(idx, new_mute)
-                except Exception as e:
-                    log("ERROR", f"sink_mute {sink_name}: {e}")
+            self._apply_channel_sink_state(sink_name)
         except Exception as e:
             log("ERROR", f"toggle_mute: {e}")
         finally: self._unlock()
@@ -1425,11 +1520,6 @@ class AudioWorker(QObject):
                     moved += 1
             self.config.setdefault("assignments", {})[app_key] = target_info["description"]
             self._save_config()
-            if moved:
-                self._apply_volume_to_channel_apps(
-                    target_sink_name,
-                    self._channel_volumes.get(target_sink_name, 100),
-                    self._channel_mutes.get(target_sink_name, False))
         except Exception as e:
             if not _is_index_error(e): log("ERROR", f"move_app: {e}")
         finally: self._unlock()
@@ -1463,6 +1553,7 @@ class AudioWorker(QObject):
             self._channel_volumes[sn] = 100
             self._channel_mutes[sn] = False
             self._save_config()
+            self._apply_channel_sink_state(sn)
             self._start_peak_reader(sn)
             self.operation_finished.emit(True, "Canal creado")
         except Exception as e:
@@ -1505,9 +1596,6 @@ class AudioWorker(QObject):
                                        if c.get("sink_name") != sink_name]
             self._channel_volumes.pop(sink_name, None)
             self._channel_mutes.pop(sink_name, None)
-            sys_vol = self._channel_volumes.get(sys_sink_name, 100)
-            sys_mute = self._channel_mutes.get(sys_sink_name, False)
-            self._apply_volume_to_channel_apps(sys_sink_name, sys_vol, sys_mute)
             self._save_config()
             self.operation_finished.emit(True, "Canal borrado")
         except Exception as e:
@@ -1575,24 +1663,13 @@ class AudioWorker(QObject):
             self._unload_module(f"sink:{sink_name}")
             build(old_desc)
         self._sink_name_to_index.pop(sink_name, None)
-        new_idx = self._get_sink_index(sink_name)
-        if new_idx is not None:
-            # El sink nuevo nace al 100 % y sin mute: se le devuelve su estado
-            # ANTES de traer las apps, para que no suenen un instante más fuerte.
-            try:
-                vol = self._channel_volumes.get(sink_name, 100)
-                info = self.pulse.sink_info(new_idx)
-                n = len(info.volume.values) if info.volume and info.volume.values else 2
-                self.pulse.sink_volume_set(new_idx, pulsectl.PulseVolumeInfo([vol/100.0]*n))
-                self.pulse.sink_mute(new_idx, self._channel_mutes.get(sink_name, False))
-            except Exception as e:
-                log("ERROR", f"restaurar vol/mute {sink_name}: {e}")
+        # El sink nuevo nace al 100 % y sin mute: se le devuelve su estado
+        # ANTES de traer las apps, para que no suenen un instante más fuerte.
+        self._channel_volumes.setdefault(sink_name, 100)
+        self._apply_channel_sink_state(sink_name)
         for si_idx in streams:
             if self._move_stream(si_idx, sink_name):
                 self._auto_moved_sis[si_idx] = sink_name
-        self._apply_volume_to_channel_apps(sink_name,
-            self._channel_volumes.get(sink_name, 100),
-            self._channel_mutes.get(sink_name, False))
         self._start_peak_reader(sink_name)
         if not ok:
             raise RuntimeError("No se pudo recrear el canal con el nuevo nombre")
