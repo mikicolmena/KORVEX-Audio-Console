@@ -1318,7 +1318,9 @@ class AudioWorker(QObject):
                         and entry["set_mute"] != entry["orig_mute"] else None)
             if new_vol is not None or new_mute is not None:
                 self._set_app_volume(self.pulse, si, new_vol, new_mute)
-                log("VOLUME", f"{key}: volumen de la app restaurado ({cur_vol}% -> {new_vol}%)")
+                what = [f"volumen {cur_vol}% -> {new_vol}%"] if new_vol is not None else []
+                if new_mute is not None: what.append("mute restaurado")
+                log("VOLUME", f"{key}: restaurado tras el cierre anterior: {', '.join(what)}")
             done.add(("restore", key))
             return
         legacy = self.config.get("legacy_channel_volumes")
@@ -1329,7 +1331,9 @@ class AudioWorker(QObject):
         new_mute = False if (lv["mute"] and cur_mute) else None
         if new_vol is not None or new_mute is not None:
             self._set_app_volume(self.pulse, si, new_vol, new_mute)
-            log("VOLUME", f"{key}: volumen de la app normalizado ({cur_vol}% -> 100%)")
+            what = [f"volumen {cur_vol}% -> 100%"] if new_vol is not None else []
+            if new_mute is not None: what.append("quitado el mute por app (el canal sigue muteado)")
+            log("VOLUME", f"{key}: normalizado desde 1.2.2: {', '.join(what)}")
         done.add(("legacy", key))
 
     def _poll_loop(self):
