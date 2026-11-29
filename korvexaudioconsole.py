@@ -1451,11 +1451,6 @@ class AudioWorker(QObject):
             g["streams"].append((si, ch_sink))
             # OJO: el estado (volumen/mute) se lee del objeto de sink_input_list();
             # pulse.sink_input_mute(idx) con un solo argumento MUTEA la app.
-            if ch_sink != "unknown" and si.index not in self._volume_checked:
-                self._volume_checked.add(si.index)
-                try: self._restore_app_volumes(si, ident.key, ch_sink, restore_done)
-                except Exception as e:
-                    if not _is_index_error(e): log_once("VOLUME", f"{ident.key}: {e}")
 
             # Asignación: primero la de la app concreta (p. ej. steam:1144200);
             # si no hay, la antigua por binario (p. ej. "wine64-preloader": Gaming
@@ -1465,6 +1460,15 @@ class AudioWorker(QObject):
                 tv = assignments.get(ident.binary)
             target_sink_name = next((sn for sn, ci in raw.items()
                                      if ci["description"] == tv), None) if tv else None
+            # Restaurar/normalizar el volumen propio de la app (una vez por flujo),
+            # pero solo cuando ya está en su canal definitivo: al arrancar puede
+            # pasar un instante por System antes de ir a su canal asignado.
+            if ch_sink != "unknown" and si.index not in self._volume_checked \
+                    and (target_sink_name is None or ch_sink == target_sink_name):
+                self._volume_checked.add(si.index)
+                try: self._restore_app_volumes(si, ident.key, ch_sink, restore_done)
+                except Exception as e:
+                    if not _is_index_error(e): log_once("VOLUME", f"{ident.key}: {e}")
             if target_sink_name:
                 if ch_sink == target_sink_name:
                     self._auto_moved_sis[si.index] = target_sink_name
