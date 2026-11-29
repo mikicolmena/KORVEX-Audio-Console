@@ -2332,6 +2332,20 @@ class ProcessTable(QTableWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.rows_map: Dict[str, int] = {}
         self.combos: Dict[str, QComboBox] = {}
+        # Mensaje cuando no hay ninguna app sonando (si no, la tabla vacía
+        # parece rota)
+        self._empty_hint = QLabel("Aún no hay ninguna app con audio.\n"
+                                  "Reproduce algo y aparecerá aquí.", self.viewport())
+        self._empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10.5pt;")
+        self._empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._empty_hint.setGeometry(self.viewport().rect())
+
+    def _update_empty_hint(self):
+        self._empty_hint.setVisible(self.rowCount() == 0)
 
     def _icon_from_name(self, name: str) -> QIcon:
         """Nombre de icono -> QIcon: tema actual (breeze, Adwaita…) y, si no
@@ -2393,6 +2407,7 @@ class ProcessTable(QTableWidget):
                 self.rows_map[proc.app_key] = row
                 self._setup_row(row, proc.app_key, ch_map)
             self._update_row(row, proc, ch_map)
+        self._update_empty_hint()
 
     def _setup_row(self, row, app_key, ch_map):
         it0 = QTableWidgetItem()
