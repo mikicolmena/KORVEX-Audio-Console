@@ -431,6 +431,8 @@ class AppResolver:
         self._steam_info: Dict[str, tuple] = {}
         self._steam_roots = self._find_steam_roots()
         self._library_dirs: Optional[List[str]] = None
+        self._libraries_at = 0.0
+        self._steam_miss_at: Dict[str, float] = {}
 
     @staticmethod
     def _find_steam_roots() -> List[str]:
@@ -457,8 +459,9 @@ class AppResolver:
             return []
         return [m.replace("\\\\", "\\") for m in re.findall(r'"path"\s+"([^"]+)"', txt)]
 
-    def _libraries(self) -> List[str]:
-        if self._library_dirs is None:
+    def _libraries(self, refresh: bool = False) -> List[str]:
+        if refresh or self._library_dirs is None:
+            self._libraries_at = time.time()
             libs, seen = [], set()
             for root in self._steam_roots:
                 for path in [root] + self._read_library_paths(root):
@@ -485,9 +488,24 @@ class AppResolver:
 
     def steam_info(self, appid: str) -> tuple:
         """(nombre, ruta_icono) del juego; nombre vacío si no está instalado."""
-        if appid in self._steam_info: return self._steam_info[appid]
+        cached = self._steam_info.get(appid)
+        if cached is not None:
+            # Lo encontrado se guarda para siempre; "no encontrado" se reintenta al minuto
+            if cached[0] or time.time() - self._steam_miss_at.get(appid, 0) < 60:
+                return cached
+        name = self._manifest_name(appid, self._libraries())
+        if not name and time.time() - self._libraries_at > 60:
+            # ¿Biblioteca de Steam añadida con la app abierta? Se relee (máx. 1/min)
+            name = self._manifest_name(appid, self._libraries(refresh=True))
+        info = (name, self._steam_icon(appid) if name else "")
+        self._steam_info[appid] = info
+        if not name: self._steam_miss_at[appid] = time.time()
+        return info
+
+    @staticmethod
+    def _manifest_name(appid: str, libraries: List[str]) -> str:
         name = ""
-        for lib in self._libraries():
+        for lib in libraries:
             mf = os.path.join(lib, "steamapps", f"appmanifest_{appid}.acf")
             try:
                 with open(mf, encoding="utf-8", errors="replace") as f: txt = f.read()
@@ -496,9 +514,7 @@ class AppResolver:
             m = re.search(r'"name"\s+"([^"]*)"', txt)
             if m and m.group(1).strip():
                 name = m.group(1).strip(); break
-        info = (name, self._steam_icon(appid) if name else "")
-        self._steam_info[appid] = info
-        return info
+        return name
 
     def _steam_icon(self, appid: str) -> str:
         # 1) El que instala Steam al crear accesos directos (buena resolución)
@@ -1117,7 +1133,8 @@ class AudioWorker(QObject):
         if so:
             try:
                 self.pulse.default_set(so)
-                log("OUTPUT", f"Salida del sistema '{current}' -> System")
+                if time.time() - self._graph_ready_at > 2.0:   # al arrancar no es noticia
+                    log("OUTPUT", f"Salida del sistema '{current}' -> System")
             except Exception as e:
                 log_once("POLL", f"default_set: {e}")
 
