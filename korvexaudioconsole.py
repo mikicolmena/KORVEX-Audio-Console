@@ -2650,7 +2650,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("KORVEX Audio Console")
-        self.resize(1400, 780); self.setMinimumSize(1150, 650)
+        self.resize(1400, 780); self.setMinimumSize(900, 560)   # cabe en portátiles 1366x768 al 125 %
 
         self._app_icon = _get_app_icon()
         if not self._app_icon.isNull():
