@@ -374,6 +374,7 @@ class AppResolver:
 
     def __init__(self):
         self._pid_appid: Dict[int, str] = {}
+        self._pid_label: Dict[int, str] = {}
         self._steam_info: Dict[str, tuple] = {}
         self._steam_roots = self._find_steam_roots()
         self._library_dirs: Optional[List[str]] = None
@@ -498,14 +499,65 @@ class AppResolver:
                     return AppIdentity(f"steam:{appid}", sname, binary, icon, appid)
         if is_generic_binary(binary):
             label = app_name or (p.get("node.name", "") or "").strip() or binary
+            generic_label = (label.lower() == binary.lower() or is_generic_binary(label)
+                             or label.lower().replace(" ", "") in
+                             ("wine64preloader", "winepreloader", "wine"))
+            if generic_label and pid is not None:
+                if pid not in self._pid_label:
+                    self._pid_label[pid] = (self._label_from_cmdline(pid, binary)
+                                            if self._pid_matches(pid, binary) else "")
+                if self._pid_label[pid]:
+                    label = self._pid_label[pid]
+                    return AppIdentity(f"app:{label}", label, binary)
             if label.lower() == binary.lower():
                 label = pretty_app_name(binary)
             return AppIdentity(f"app:{label}", label, binary)
         return AppIdentity(binary, pretty_app_name(binary, si.name), binary)
 
+    _EXE_SUFFIX = re.compile(r"(?i)([-_ ](win(64|32)[-_]shipping|shipping|x64|x86|win64|win32|dx1[12]|vk|launcher))+$")
+
+    @classmethod
+    def _label_from_cmdline(cls, pid: int, binary: str) -> str:
+        """Nombre legible a partir de la línea de comandos: el .exe en Wine/
+        Proton fuera de Steam (Heroic, Lutris, Bottles…), el script en Python
+        y el .jar en Java. "" si no hay nada mejor que el binario."""
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+        except OSError:
+            return ""
+        b = (binary or "").lower()
+        cand = ""
+        if "wine" in b or "proton" in b or "preloader" in b:
+            exes = [a for a in args if a.lower().endswith(".exe")]
+            if exes:
+                cand = re.split(r"[\\/]", exes[-1])[-1][:-4]
+                cand = cls._EXE_SUFFIX.sub("", cand)
+                # "ReadyOrNot" -> "Ready Or Not", "elden_ring" -> "elden ring"
+                cand = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", cand.replace("_", " "))
+        elif b.startswith("python"):
+            it = iter(args[1:])
+            for a in it:
+                if a == "-c": break                       # código suelto: sin nombre
+                if a == "-m":
+                    cand = next(it, "").rsplit(".", 1)[-1]; break
+                if a.startswith("-"): continue
+                cand = os.path.basename(a).removesuffix(".py"); break
+        elif b == "java" and "-jar" in args:
+            i = args.index("-jar")
+            if i + 1 < len(args): cand = os.path.basename(args[i + 1]).removesuffix(".jar")
+        cand = cand.strip()
+        if not cand or is_generic_binary(cand) or cand.lower() in ("explorer", "start"):
+            return ""
+        if not ("wine" in b or "proton" in b or "preloader" in b):
+            cand = pretty_app_name(cand)
+        return cand
+
     def prune(self, live_pids: set):
         for pid in list(self._pid_appid):
             if pid not in live_pids: del self._pid_appid[pid]
+        for pid in list(self._pid_label):
+            if pid not in live_pids: del self._pid_label[pid]
 
 def pick_principal_stream(streams: list):
     """Flujo principal de una app: el que está sonando (no pausado), dentro de
