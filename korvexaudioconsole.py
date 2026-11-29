@@ -794,6 +794,7 @@ class AudioWorker(QObject):
         self._graph_ready_at = 0.0
         self._lb_extra = ""   # argumentos extra de module-loopback (ver _detect_server)
         self._output_retry_at = 0.0
+        self._meters_enabled = True
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
@@ -817,8 +818,25 @@ class AudioWorker(QObject):
         self._lb_extra = "" if is_pw else " latency_msec=30"
         log("INIT", f"Servidor de audio: {name or '?'}")
 
+    @pyqtSlot(bool)
+    def set_meters_enabled(self, enabled: bool):
+        """Con la ventana oculta o minimizada no hace falta leer los vúmetros
+        (un parec por canal, 50 lecturas/s): se pausan para ahorrar CPU."""
+        if enabled == self._meters_enabled: return
+        self._meters_enabled = enabled
+        if enabled:
+            if self._running and not self._reconnecting:
+                if self._peak_timer: self._peak_timer.start()
+                for sn in list(self._channel_volumes):
+                    if self._sink_exists(sn): self._start_peak_reader(sn)
+        else:
+            if self._peak_timer: self._peak_timer.stop()
+            self._stop_all_peak_readers()
+            # que al volver a mostrar la ventana no se vea el último nivel congelado
+            self.peaks_updated.emit({sn: 0.0 for sn in self._channel_volumes})
+
     def _start_peak_reader(self, sink_name: str):
-        if not _HAS_PAREC: return
+        if not _HAS_PAREC or not self._meters_enabled: return
         old = self._peak_readers.get(sink_name)
         if old is not None:
             if old.is_alive(): return
@@ -862,7 +880,7 @@ class AudioWorker(QObject):
                 self._peak_timer = QTimer(self)
                 self._peak_timer.setInterval(20)
                 self._peak_timer.timeout.connect(self._emit_peaks)
-            self._peak_timer.start()
+            if self._meters_enabled: self._peak_timer.start()
             self._poll_loop()
         except Exception as e:
             log("ERROR", f"Fatal init: {e}")
@@ -1409,7 +1427,7 @@ class AudioWorker(QObject):
             self._running = True
             log("PULSE", "Reconectado")
             if self._poll_timer: self._poll_timer.start()
-            if self._peak_timer: self._peak_timer.start()
+            if self._peak_timer and self._meters_enabled: self._peak_timer.start()
         except Exception as e:
             log_once("ERROR", f"reconnect: {e}")
             if self.pulse:
@@ -2706,6 +2724,7 @@ class SettingsPage(QWidget):
 # ======================================================================
 class MainWindow(QMainWindow):
     shutdown_requested = pyqtSignal()
+    meters_enabled = pyqtSignal(bool)
     def __init__(self):
         super().__init__()
         self.setWindowTitle("KORVEX Audio Console")
@@ -2754,6 +2773,8 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(lambda: log("WORKER", "finished"))
         self.worker.finished.connect(self.thread.quit, Qt.ConnectionType.DirectConnection)
         self.shutdown_requested.connect(self.worker.stop)
+        self.meters_enabled.connect(self.worker.set_meters_enabled)
+        self._meters_on = True
         self.channels_page.add_channel_requested.connect(self.worker.add_channel)
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
         self.thread.started.connect(self.worker.start)
@@ -2781,6 +2802,22 @@ class MainWindow(QMainWindow):
         elif not want and self._tray is not None:
             self._tray.hide(); self._tray.deleteLater(); self._tray = None
             if not self.isVisible(): self.show_from_tray()
+
+    def _sync_meters(self):
+        on = self.isVisible() and not self.isMinimized()
+        if on != self._meters_on:
+            self._meters_on = on
+            self.meters_enabled.emit(on)
+
+    def showEvent(self, event):
+        super().showEvent(event); self._sync_meters()
+
+    def hideEvent(self, event):
+        super().hideEvent(event); self._sync_meters()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == event.Type.WindowStateChange: self._sync_meters()
 
     def tray_active(self) -> bool:
         return self._tray is not None and self._tray.isVisible()
@@ -2963,6 +3000,7 @@ def main():
 
     if "--minimized" in sys.argv[1:] and w.tray_active():
         log("START", "Iniciado minimizado en la bandeja")
+        w._sync_meters()   # ventana nunca mostrada: vúmetros en pausa
     elif "--minimized" in sys.argv[1:]:
         w.showMinimized()
     else:
