@@ -793,6 +793,7 @@ class AudioWorker(QObject):
         self._last_sink_set: Dict[str, float] = {}   # sink -> cuándo le pusimos vol/mute
         self._graph_ready_at = 0.0
         self._lb_extra = ""   # argumentos extra de module-loopback (ver _detect_server)
+        self._output_retry_at = 0.0
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
@@ -877,7 +878,7 @@ class AudioWorker(QObject):
         if self._poll_timer: self._poll_timer.stop()
         if self._peak_timer: self._peak_timer.stop()
         if self._reconnect_timer:
-            self._reconnect_timer.stop(); self._reconnect_timer = None
+            self._reconnect_timer.stop()
         if self._save_timer: self._save_timer.stop()
         self._stop_all_peak_readers()
         acquired = self._ops_lock.acquire(timeout=2.0)
@@ -960,7 +961,7 @@ class AudioWorker(QObject):
             self._module_ids[key] = mid
             return mid
         except Exception as e:
-            log("ERROR", f"Module {key}: {e}")
+            log_once("ERROR", f"Module {key}: {e}")
             return None
 
     def _unload_module(self, key):
@@ -1386,10 +1387,15 @@ class AudioWorker(QObject):
         log("PULSE", "Conexión perdida con el servidor de audio; reconectando…")
         wait_time = min(0.5 * (2 ** self._reconnect_attempts), 5.0)
         self._reconnect_attempts += 1
-        self._reconnect_timer = QTimer(self)
-        self._reconnect_timer.setSingleShot(True)
-        self._reconnect_timer.timeout.connect(self._attempt_reconnect)
-        self._reconnect_timer.start(int(wait_time * 1000))
+        self._schedule_reconnect(int(wait_time * 1000))
+
+    def _schedule_reconnect(self, ms: int):
+        # Un solo timer reutilizado (antes se creaba uno nuevo en cada intento)
+        if self._reconnect_timer is None:
+            self._reconnect_timer = QTimer(self)
+            self._reconnect_timer.setSingleShot(True)
+            self._reconnect_timer.timeout.connect(self._attempt_reconnect)
+        self._reconnect_timer.start(ms)
 
     def _attempt_reconnect(self):
         if self._stopping: return
@@ -1410,10 +1416,7 @@ class AudioWorker(QObject):
                 try: self.pulse.close()
                 except Exception: pass
                 self.pulse = None
-            self._reconnect_timer = QTimer(self)
-            self._reconnect_timer.setSingleShot(True)
-            self._reconnect_timer.timeout.connect(self._attempt_reconnect)
-            self._reconnect_timer.start(1000)
+            self._schedule_reconnect(1000)
 
     def _collect_state(self):
         state = AppState()
@@ -1514,9 +1517,13 @@ class AudioWorker(QObject):
         # Salida física: seguir a la preferida cuando se conecta/desconecta
         physical = self._get_physical_sinks_raw(all_sinks_list)
         phys_names = [d["name"] for d in physical]
-        if self._pick_output_target(physical) != self._active_output \
-                or (self._active_output and self._active_output not in phys_names):
+        if (self._pick_output_target(physical) != self._active_output
+                or (self._active_output and self._active_output not in phys_names)) \
+                and now >= self._output_retry_at:
             self._update_output_routing()
+            # Si no se pudo enrutar (p. ej. dispositivo ocupado), reintentar
+            # cada 5 s en vez de en cada sondeo
+            self._output_retry_at = 0.0 if self._active_output else now + 5.0
         self._poll_count += 1
         # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían

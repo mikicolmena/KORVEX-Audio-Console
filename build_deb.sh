@@ -23,6 +23,12 @@ if [ ! -f korvexaudioconsole.py ]; then
     exit 1
 fi
 
+# No empaquetar código que ni siquiera compila
+if ! python3 -c "import ast,sys; ast.parse(open('korvexaudioconsole.py', encoding='utf-8').read())"; then
+    echo "❌ korvexaudioconsole.py tiene errores de sintaxis"
+    exit 1
+fi
+
 for f in KorvexLogo-256.png KorvexLogo-128.png; do
     if [ ! -f "$f" ]; then
         echo "⚠️  Falta $f"
