@@ -48,7 +48,8 @@ sin tocar la configuración de audio de tu sistema.
 
 ### 🛡️ Fiable
 - **Reconexión automática** si PipeWire/PulseAudio se reinicia
-- **Deja el sistema como estaba** al cerrar
+- **Deja el sistema como estaba** al cerrar, sin saltos de volumen
+- **Salida de respaldo**: si tus auriculares Bluetooth se apagan, suena por otro dispositivo y vuelve solo al reconectarlos
 - **Configuración a prueba de cortes** (guardado atómico + copia si se corrompe)
 
 </td>
@@ -57,8 +58,8 @@ sin tocar la configuración de audio de tu sistema.
 ### 🎨 Cómoda
 - Interfaz oscura moderna en **PyQt6**
 - **Iconos de cada app** tomados del tema del sistema
-- **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`
-- **Arranque con el sistema** activable desde Ajustes
+- **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de Heroic, Lutris o Bottles, con el nombre de su `.exe`
+- **Arranque con el sistema** y **bandeja del sistema** (opcional) desde Ajustes
 
 </td>
 </tr>
@@ -135,7 +136,7 @@ sudo apt install ./korvex-audio-console_1.2.2_all.deb
 | **4** | 🎚️ **Mezclador** | Ajusta el volumen o mutea cada canal por separado. |
 
 > [!NOTE]
-> - El fader de un canal controla **solo** las apps de ese canal, y su MUTE silencia **solo** ese canal.
+> - El fader de un canal controla **solo** las apps de ese canal, y su MUTE silencia **solo** ese canal. El volumen propio de cada app no se toca.
 > - Las asignaciones se guardan solas y se restauran al abrir la app o al reiniciar el PC.
 > - Las apps que no están en ningún canal aparecen como **«Fuera del mezclador»**.
 
@@ -185,6 +186,19 @@ Asegúrate de que PipeWire/PulseAudio está en marcha (<code>pactl info</code>) 
 <summary><b>Aparece un stream interno que no es una app</b></summary>
 <br>
 Los habituales ya se filtran. Si ves alguno más, <a href="../../issues">abre un issue</a> con su nombre.
+</details>
+
+<details>
+<summary><b>¿Cómo capturo cada canal por separado en OBS?</b></summary>
+<br>
+Cada canal es un dispositivo de audio con su propio <i>monitor</i>. En OBS añade una fuente <b>Captura de salida de audio</b> por canal y elige <code>Monitor of Gaming</code>, <code>Monitor of Discord</code>, etc. Así cada canal va en su pista y puedes, por ejemplo, dejar la música fuera del directo.
+Para capturarlo todo junto, usa <code>Monitor of KORVEX Master Mix</code>. (El «Audio del escritorio» de OBS solo captura el canal <b>System</b>, porque es la salida por defecto.)
+</details>
+
+<details>
+<summary><b>Si cierro la ventana, ¿se corta el audio?</b></summary>
+<br>
+El mezclador solo funciona mientras KORVEX está abierto: al cerrarlo, las apps vuelven a tu salida normal (con el mismo volumen que tenían). Si prefieres que siga funcionando sin ventana, activa en <b>⚙️ Ajustes → Segundo plano</b> la opción de seguir en la bandeja del sistema.
 </details>
 
 <details>
