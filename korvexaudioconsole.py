@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import (
     QSlider, QPushButton, QScrollArea, QFrame, QComboBox, QStackedWidget,
     QMessageBox, QLineEdit, QDialog, QDialogButtonBox, QInputDialog,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QSizePolicy, QListWidget, QListWidgetItem, QCheckBox, QPlainTextEdit
+    QSizePolicy, QListWidget, QListWidgetItem, QCheckBox, QPlainTextEdit,
+    QSystemTrayIcon, QMenu
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject, QThread, pyqtSlot, QSize, QUrl
 from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QBrush, QIcon, QDesktopServices
@@ -207,7 +208,36 @@ def _autostart_path() -> str:
 def is_autostart_enabled() -> bool:
     return os.path.exists(_autostart_path())
 
-def enable_autostart() -> bool:
+# Preferencias de la interfaz (hilo principal). Van aparte de config.json, que
+# es del hilo de audio, para que nunca escriban los dos el mismo archivo.
+UI_DEFAULTS = {"tray_on_close": False, "start_minimized": False}
+
+def _ui_prefs_path() -> str:
+    return os.path.expanduser("~/.config/korvex-audio-console/ui.json")
+
+def load_ui_prefs() -> dict:
+    prefs = dict(UI_DEFAULTS)
+    try:
+        with open(_ui_prefs_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            prefs.update({k: bool(data[k]) for k in UI_DEFAULTS if k in data})
+    except (OSError, ValueError):
+        pass
+    return prefs
+
+def save_ui_prefs(prefs: dict):
+    path = _ui_prefs_path(); tmp = path + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(prefs, f, indent=4)
+        os.replace(tmp, path)
+    except OSError as e:
+        log("ERROR", f"guardar ui.json: {e}")
+
+def enable_autostart(minimized: Optional[bool] = None) -> bool:
+    if minimized is None: minimized = load_ui_prefs()["start_minimized"]
     try:
         path = _autostart_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -219,6 +249,7 @@ def enable_autostart() -> bool:
         else:
             py = sys.executable or "/usr/bin/env python3"
             exec_line = f'"{py}" "{script}"'
+        if minimized: exec_line += " --minimized"
         with open(path, "w") as f:
             f.write(f"""[Desktop Entry]
 Type=Application
@@ -2459,12 +2490,21 @@ class OutputPage(QWidget):
 # SETTINGS PAGE
 # ======================================================================
 class SettingsPage(QWidget):
-    def __init__(self):
+    prefs_changed = pyqtSignal()
+
+    def __init__(self, tray_available: bool = False):
         super().__init__()
+        self._tray_available = tray_available
         self._build_ui()
 
     def _build_ui(self):
-        l = QVBoxLayout(self); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
+        # Con scroll por si la ventana es baja: así ninguna tarjeta se aplasta
+        outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
+        l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
         t = QLabel("Ajustes"); t.setObjectName("PageTitle"); l.addWidget(t)
         card = QFrame(); card.setObjectName("ChannelStrip")
@@ -2480,8 +2520,39 @@ class SettingsPage(QWidget):
         self.chk_autostart.stateChanged.connect(self._on_autostart_toggled)
         cl.addWidget(self.chk_autostart)
         l.addWidget(card)
+        l.addWidget(self._build_tray_card())
         l.addWidget(self._build_about_card())
         l.addStretch()
+
+    def _build_tray_card(self) -> QFrame:
+        card = QFrame(); card.setObjectName("ChannelStrip")
+        cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(8)
+        lbl = QLabel("Segundo plano"); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
+        hint = QLabel("El mezclador solo funciona mientras KORVEX está abierto. Con la "
+                      "bandeja del sistema puedes quitar la ventana de en medio sin "
+                      "cortar el enrutado de tus apps." if self._tray_available else
+                      "Tu escritorio no ofrece bandeja del sistema, así que estas "
+                      "opciones no están disponibles.")
+        hint.setObjectName("SettingHint"); hint.setWordWrap(True); cl.addWidget(hint)
+        prefs = load_ui_prefs()
+        self.chk_tray_close = QCheckBox("Al cerrar la ventana, seguir funcionando en la bandeja")
+        self.chk_tray_close.setChecked(prefs["tray_on_close"])
+        self.chk_start_min = QCheckBox("Iniciar minimizado en la bandeja (al arrancar con el sistema)")
+        self.chk_start_min.setChecked(prefs["start_minimized"])
+        for chk in (self.chk_tray_close, self.chk_start_min):
+            chk.setEnabled(self._tray_available)
+            chk.toggled.connect(self._on_prefs_toggled)
+            cl.addWidget(chk)
+        return card
+
+    def _on_prefs_toggled(self, _checked):
+        prefs = load_ui_prefs()
+        prefs["tray_on_close"] = self.chk_tray_close.isChecked()
+        prefs["start_minimized"] = self.chk_start_min.isChecked()
+        save_ui_prefs(prefs)
+        if is_autostart_enabled():
+            enable_autostart(prefs["start_minimized"])   # rehace el Exec con/sin --minimized
+        self.prefs_changed.emit()
 
     def _build_about_card(self) -> QFrame:
         card = QFrame(); card.setObjectName("ChannelStrip")
@@ -2576,7 +2647,11 @@ class MainWindow(QMainWindow):
         self.channels_page = ChannelsPage(self.worker)
         self.apps_page = AppsPage(self.worker)
         self.output_page = OutputPage(self.worker)
-        self.settings_page = SettingsPage()
+        self._quitting = False          # True = cerrar de verdad (no a la bandeja)
+        self._tray_hint_shown = False
+        self._tray: Optional[QSystemTrayIcon] = None
+        self.settings_page = SettingsPage(QSystemTrayIcon.isSystemTrayAvailable())
+        self.settings_page.prefs_changed.connect(self._update_tray)
         self.stack.addWidget(self.channels_page)
         self.stack.addWidget(self.apps_page)
         self.stack.addWidget(self.output_page)
@@ -2598,6 +2673,44 @@ class MainWindow(QMainWindow):
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
         self.thread.started.connect(self.worker.start)
         self.thread.start()
+        self._update_tray()
+
+    # ---------------- Bandeja del sistema (opcional) ----------------
+    def _update_tray(self):
+        """El icono de bandeja solo aparece si alguna opción de segundo plano
+        está activa: sin ellas la app se comporta exactamente como antes."""
+        prefs = load_ui_prefs()
+        want = QSystemTrayIcon.isSystemTrayAvailable() and \
+            (prefs["tray_on_close"] or prefs["start_minimized"])
+        if want and self._tray is None:
+            self._tray = QSystemTrayIcon(self._app_icon if not self._app_icon.isNull()
+                                         else self.windowIcon(), self)
+            self._tray.setToolTip(APP_NAME)
+            menu = QMenu(self)
+            menu.addAction("Mostrar KORVEX Audio Console", self.show_from_tray)
+            menu.addSeparator()
+            menu.addAction("Salir", self.quit_app)
+            self._tray.setContextMenu(menu)
+            self._tray.activated.connect(self._on_tray_activated)
+            self._tray.show()
+        elif not want and self._tray is not None:
+            self._tray.hide(); self._tray.deleteLater(); self._tray = None
+            if not self.isVisible(): self.show_from_tray()
+
+    def tray_active(self) -> bool:
+        return self._tray is not None and self._tray.isVisible()
+
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            if self.isVisible() and not self.isMinimized(): self.hide()
+            else: self.show_from_tray()
+
+    def show_from_tray(self):
+        self.showNormal(); self.raise_(); self.activateWindow()
+
+    def quit_app(self):
+        self._quitting = True
+        self.close()
 
     def _on_fatal_error(self, msg):
         log("SIGNAL", msg)
@@ -2608,7 +2721,25 @@ class MainWindow(QMainWindow):
         if not success: QMessageBox.warning(self, "Error", msg)
 
     def closeEvent(self, event):
+        if not self._quitting and self.tray_active() and load_ui_prefs()["tray_on_close"]:
+            # Cerrar la ventana no corta el audio: KORVEX sigue en la bandeja
+            event.ignore(); self.hide()
+            if not self._tray_hint_shown:
+                self._tray_hint_shown = True
+                self._tray.showMessage(APP_NAME, "Sigue funcionando en la bandeja del sistema. "
+                                       "Para cerrarlo del todo: clic derecho → Salir.",
+                                       QSystemTrayIcon.MessageIcon.Information, 4000)
+            return
         self.hide()
+        if self._tray is not None: self._tray.hide()
+        self.shutdown_audio()
+        event.accept()
+        # quitOnLastWindowClosed está desactivado (ver main): se sale aquí
+        QTimer.singleShot(0, QApplication.quit)
+
+    def shutdown_audio(self):
+        """Para el worker y devuelve el audio a su sitio. Idempotente: se llama
+        al cerrar y también desde aboutToQuit por si se sale por otro camino."""
         if self.thread.isRunning():
             # stop() corre en el hilo del worker y, al acabar, cierra ese hilo
             # (finished -> quit). Llamar a quit() aquí directamente podía cerrar
@@ -2621,7 +2752,6 @@ class MainWindow(QMainWindow):
             if not self.thread.wait(8000):
                 log("STOP", "el worker no terminó a tiempo")
                 self.thread.quit(); self.thread.wait(1000)
-        event.accept()
 
 # ======================================================================
 # ENTRY
@@ -2685,7 +2815,7 @@ def main():
         def _on_conn():
             c = server.nextPendingConnection()
             if c: c.disconnectFromServer()
-            w.showNormal(); w.raise_(); w.activateWindow()
+            w.show_from_tray()
         server.newConnection.connect(_on_conn)
     else:
         log("START", f"instancia única no disponible: {server.errorString()}")
@@ -2694,7 +2824,7 @@ def main():
     # devolver el audio del sistema a su salida original.
     def _on_signal(signum, _frame):
         log("STOP", f"Señal {signum} recibida")
-        QTimer.singleShot(0, w.close)
+        QTimer.singleShot(0, w.quit_app)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         try: signal.signal(sig, _on_signal)
         except Exception: pass
@@ -2702,7 +2832,21 @@ def main():
     # vacío le da paso aunque Qt esté esperando eventos.
     sig_timer = QTimer(app); sig_timer.timeout.connect(lambda: None); sig_timer.start(300)
 
-    w.show()
+    # Al cerrar sesión hay que salir de verdad aunque esté activo "seguir en
+    # la bandeja"; si no, la ventana bloquearía el cierre de sesión.
+    app.commitDataRequest.connect(lambda _sm: setattr(w, "_quitting", True))
+    # Con la ventana oculta en la bandeja, cerrar cualquier diálogo haría que Qt
+    # saliera "por última ventana cerrada" sin pasar por closeEvent (sin
+    # devolver el audio). La salida se controla a mano: closeEvent o Salir.
+    app.setQuitOnLastWindowClosed(False)
+    app.aboutToQuit.connect(w.shutdown_audio)
+
+    if "--minimized" in sys.argv[1:] and w.tray_active():
+        log("START", "Iniciado minimizado en la bandeja")
+    elif "--minimized" in sys.argv[1:]:
+        w.showMinimized()
+    else:
+        w.show()
     code = app.exec()
     server.close()
     sys.exit(code)
