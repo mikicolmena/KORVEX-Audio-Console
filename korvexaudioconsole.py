@@ -2766,6 +2766,8 @@ class MainWindow(QMainWindow):
     def shutdown_audio(self):
         """Para el worker y devuelve el audio a su sitio. Idempotente: se llama
         al cerrar y también desde aboutToQuit por si se sale por otro camino."""
+        if getattr(self, "_shutdown_done", False): return
+        self._shutdown_done = True
         if self.thread.isRunning():
             # stop() corre en el hilo del worker y, al acabar, cierra ese hilo
             # (finished -> quit). Llamar a quit() aquí directamente podía cerrar
@@ -2875,6 +2877,12 @@ def main():
         w.show()
     code = app.exec()
     server.close()
+    if w.thread.isRunning():
+        # El hilo de audio sigue bloqueado (p. ej. PipeWire colgado): salir con
+        # sys.exit haría que Qt abortara el proceso al destruir el QThread.
+        log("STOP", "el hilo de audio no respondió; salida forzada")
+        sys.stdout.flush(); sys.stderr.flush()
+        os._exit(code)
     sys.exit(code)
 
 if __name__ == "__main__":
