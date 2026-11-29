@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import sys, os, json, re, time, threading, subprocess, shutil, struct, math
+import sys, os, json, re, time, threading, subprocess, shutil, math, array, signal, html
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 
@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject, QThread, pyqtSlot, QSize, QUrl
 from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QBrush, QIcon, QDesktopServices
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
 # ======================================================================
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
@@ -151,6 +152,7 @@ _HAS_PW_METADATA = shutil.which("pw-metadata") is not None
 _HAS_PACTL = shutil.which("pactl") is not None
 _HAS_PW_DUMP = shutil.which("pw-dump") is not None
 _HAS_PAREC = shutil.which("parec") is not None
+_BIG_ENDIAN = sys.byteorder == "big"   # parec entrega s16le
 
 # ======================================================================
 # LOGO
@@ -174,6 +176,27 @@ def _get_app_icon() -> QIcon:
     if path:
         return QIcon(path)
     return QIcon()
+
+class _WheelGuard(QObject):
+    """Evita que la rueda del ratón cambie un desplegable al pasar por encima
+    (p. ej. al hacer scroll en la tabla de apps se movían apps de canal, y en
+    Salida Maestra se cambiaba el dispositivo sin querer). El evento se pasa al
+    contenedor para que el scroll siga funcionando."""
+    def eventFilter(self, obj, event):
+        if event.type() == event.Type.Wheel and isinstance(obj, QComboBox) \
+                and not obj.view().isVisible():
+            event.ignore()
+            return True
+        return False
+
+_wheel_guard: Optional[_WheelGuard] = None
+
+def no_wheel(combo: QComboBox) -> QComboBox:
+    global _wheel_guard
+    if _wheel_guard is None: _wheel_guard = _WheelGuard()
+    combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    combo.installEventFilter(_wheel_guard)
+    return combo
 
 # ======================================================================
 # AUTOSTART
@@ -509,6 +532,7 @@ class PeakReader(threading.Thread):
         self.lock = lock
         self._stop_flag = threading.Event()
         self._proc: Optional[subprocess.Popen] = None
+        self.started_at = time.time()
 
     def stop(self):
         self._stop_flag.set()
@@ -538,7 +562,6 @@ class PeakReader(threading.Thread):
         frames = int(self.SAMPLE_RATE * self.CHUNK_MS / 1000)
         total = frames * self.CHANNELS
         nbytes = total * 2
-        fmt = f"<{total}h"
         dt = self.CHUNK_MS / 1000.0
         a_rel = 1.0 - math.exp(-dt / self.RELEASE_TAU)
         level = 0.0
@@ -552,11 +575,12 @@ class PeakReader(threading.Thread):
                     buf.extend(piece)
                 if len(buf) < nbytes: break
 
-                samples = struct.unpack(fmt, bytes(buf))
-                peak = 0
-                for s in samples:
-                    a = -s if s < 0 else s
-                    if a > peak: peak = a
+                # max/min de array van en C: ~100x menos CPU que recorrer las
+                # 1920 muestras en Python (50 veces por segundo y por canal)
+                samples = array.array("h")
+                samples.frombytes(bytes(buf))
+                if _BIG_ENDIAN: samples.byteswap()
+                peak = max(max(samples), -min(samples))
 
                 p = min(1.0, peak / 32768.0 * self.GAIN)
                 if p > level: level = p
@@ -570,6 +594,10 @@ class PeakReader(threading.Thread):
             if not self._stop_flag.is_set():
                 log("PEAK", f"{self.sink_name}: {e}")
         finally:
+            if not self._stop_flag.is_set():
+                # Que el vúmetro no se quede congelado en el último nivel
+                with self.lock:
+                    self.cache[self.sink_name] = 0.0
             try:
                 if self._proc:
                     self._proc.terminate()
@@ -651,7 +679,13 @@ class AudioWorker(QObject):
 
     def _start_peak_reader(self, sink_name: str):
         if not _HAS_PAREC: return
-        if sink_name in self._peak_readers: return
+        old = self._peak_readers.get(sink_name)
+        if old is not None:
+            if old.is_alive(): return
+            # parec murió (p. ej. el sink se suspendió o se recreó): se relanza,
+            # pero como mucho una vez cada 5 s para no entrar en bucle.
+            if time.time() - old.started_at < 5.0: return
+            self._peak_readers.pop(sink_name, None)
         reader = PeakReader(sink_name, self._peak_cache, self._peak_lock)
         reader.start()
         self._peak_readers[sink_name] = reader
@@ -691,8 +725,10 @@ class AudioWorker(QObject):
             self._poll_loop()
         except Exception as e:
             log("ERROR", f"Fatal init: {e}")
-            self.error_occurred.emit(f"Fatal Audio Init Error: {e}")
-            self.finished.emit()
+            self.error_occurred.emit(f"No se pudo preparar el audio: {e}")
+            # Deshacer lo que se llegara a crear y devolver la salida del
+            # sistema a su sitio (stop() también emite finished)
+            self.stop()
 
     @pyqtSlot()
     def stop(self):
@@ -1023,19 +1059,19 @@ class AudioWorker(QObject):
                         log_once("MOVE", f"{si_index} -> {target_sink_name}: {e}")
         return moved
 
-    def _get_current_channels_raw(self):
+    def _get_current_channels_raw(self, sinks=None):
         res = {}
         if not self.pulse: return res
-        for s in self.pulse.sink_list():
+        for s in (sinks if sinks is not None else self.pulse.sink_list()):
             if s.name != self.MASTER_SINK_NAME and s.name.startswith(self.CHANNEL_PREFIX):
                 res[s.name] = {"sink_name": s.name, "sink_index": s.index,
                                "description": s.description}
         return res
 
-    def _get_physical_sinks_raw(self):
+    def _get_physical_sinks_raw(self, sinks=None):
         if not self.pulse: return []
         return [{"name": s.name, "description": s.description}
-                for s in self.pulse.sink_list()
+                for s in (sinks if sinks is not None else self.pulse.sink_list())
                 if not s.name.startswith(self.CHANNEL_PREFIX)
                 and s.name != self.MASTER_SINK_NAME]
 
@@ -1091,6 +1127,14 @@ class AudioWorker(QObject):
             try: self.pulse.close()
             except Exception: pass
         self.pulse = None; self._module_ids.clear()
+        # Los índices de sinks/flujos no sobreviven a un reinicio del servidor:
+        # si se conservan, un flujo nuevo con un índice reutilizado heredaría el
+        # estado de otro (p. ej. no se le aplicaría el volumen del canal).
+        self._sink_name_to_index.clear(); self._auto_moved_sis.clear()
+        self._last_applied_vol.clear(); self._move_attempts.clear()
+        try: self.peaks_updated.emit({sn: 0.0 for sn in self._channel_volumes})
+        except Exception: pass
+        log("PULSE", "Conexión perdida con el servidor de audio; reconectando…")
         wait_time = min(0.5 * (2 ** self._reconnect_attempts), 5.0)
         self._reconnect_attempts += 1
         self._reconnect_timer = QTimer(self)
@@ -1102,14 +1146,20 @@ class AudioWorker(QObject):
         if self._stopping: return
         try:
             self.pulse = pulsectl.Pulse('korvex-reconnect')
+            self._module_ids.clear()   # restos de un intento anterior a medias
             self._cleanup_ghost_modules()
             self._ensure_audio_graph()
             self._reconnecting = False; self._reconnect_attempts = 0
             self._running = True
+            log("PULSE", "Reconectado")
             if self._poll_timer: self._poll_timer.start()
             if self._peak_timer: self._peak_timer.start()
         except Exception as e:
-            log("ERROR", f"reconnect: {e}")
+            log_once("ERROR", f"reconnect: {e}")
+            if self.pulse:
+                try: self.pulse.close()
+                except Exception: pass
+                self.pulse = None
             self._reconnect_timer = QTimer(self)
             self._reconnect_timer.setSingleShot(True)
             self._reconnect_timer.timeout.connect(self._attempt_reconnect)
@@ -1117,9 +1167,9 @@ class AudioWorker(QObject):
 
     def _collect_state(self):
         state = AppState()
-        raw = self._get_current_channels_raw()
+        all_sinks_list = self.pulse.sink_list()   # una sola consulta por sondeo
+        raw = self._get_current_channels_raw(all_sinks_list)
         assignments = self.config.get("assignments", {})
-        all_sinks_list = self.pulse.sink_list()
         all_sinks_by_idx = {s.index: s for s in all_sinks_list}
         all_sinks_by_name = {s.name: s for s in all_sinks_list}
         self._sink_name_to_index = {s.name: s.index for s in all_sinks_list}
@@ -1131,8 +1181,7 @@ class AudioWorker(QObject):
                 if k not in current_si_idx: del d[k]
 
         for sn in raw.keys():
-            if sn not in self._peak_readers:
-                self._start_peak_reader(sn)
+            self._start_peak_reader(sn)   # arranca o relanza si parec murió
 
         for sink_name, info in raw.items():
             vol = self._channel_volumes.get(sink_name, 100)
@@ -1239,7 +1288,7 @@ class AudioWorker(QObject):
                 stream_count=len(g["streams"]),
                 mixed_channels=len({ch for _, ch in g["streams"]}) > 1))
 
-        state.physical_sinks = self._get_physical_sinks_raw()
+        state.physical_sinks = self._get_physical_sinks_raw(all_sinks_list)
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")
         state.preferred_output_desc = self.config.get("output_sink_desc", "")
@@ -1526,15 +1575,10 @@ class AudioWorker(QObject):
             self._unload_module(f"sink:{sink_name}")
             build(old_desc)
         self._sink_name_to_index.pop(sink_name, None)
-        for si_idx in streams:
-            if self._move_stream(si_idx, sink_name):
-                self._auto_moved_sis[si_idx] = sink_name
-        self._apply_volume_to_channel_apps(sink_name,
-            self._channel_volumes.get(sink_name, 100),
-            self._channel_mutes.get(sink_name, False))
         new_idx = self._get_sink_index(sink_name)
         if new_idx is not None:
             # El sink nuevo nace al 100 % y sin mute: se le devuelve su estado
+            # ANTES de traer las apps, para que no suenen un instante más fuerte.
             try:
                 vol = self._channel_volumes.get(sink_name, 100)
                 info = self.pulse.sink_info(new_idx)
@@ -1543,6 +1587,12 @@ class AudioWorker(QObject):
                 self.pulse.sink_mute(new_idx, self._channel_mutes.get(sink_name, False))
             except Exception as e:
                 log("ERROR", f"restaurar vol/mute {sink_name}: {e}")
+        for si_idx in streams:
+            if self._move_stream(si_idx, sink_name):
+                self._auto_moved_sis[si_idx] = sink_name
+        self._apply_volume_to_channel_apps(sink_name,
+            self._channel_volumes.get(sink_name, 100),
+            self._channel_mutes.get(sink_name, False))
         self._start_peak_reader(sink_name)
         if not ok:
             raise RuntimeError("No se pudo recrear el canal con el nuevo nombre")
@@ -1620,6 +1670,7 @@ class ChannelStrip(QFrame):
         header.setContentsMargins(0, 0, 0, 0); header.setSpacing(4)
 
         self.lbl_name = QLabel(info.name)
+        self.lbl_name.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_name.setProperty("system", info.is_system)
         self.lbl_name.setToolTip(info.name)
         self.lbl_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1713,7 +1764,11 @@ class ChannelStrip(QFrame):
             self._apply_dynamic_width(info.name)
             self.lbl_name.setToolTip(info.name)
         if self._pending_volume is not None:
-            if abs(info.volume - self._pending_volume) <= 1:
+            # Si el worker no confirma en 3 s (p. ej. estaba reconectando y el
+            # cambio se perdió), se deja de esperar y el fader vuelve a mostrar
+            # el volumen real en vez de quedarse congelado.
+            if abs(info.volume - self._pending_volume) <= 1 or \
+                    (not self._dragging and time.time() - self._last_user_change > 3.0):
                 self._pending_volume = None
             else:
                 self.btn_mute.blockSignals(True)
@@ -1744,13 +1799,14 @@ class DeleteConfirmDialog(QDialog):
         self.setModal(True); self.setFixedWidth(420)
         self._channel_name = channel_name
         l = QVBoxLayout(self); l.setContentsMargins(24, 24, 24, 24); l.setSpacing(14)
-        title = QLabel(f"<b>¿Borrar el canal «{channel_name}»?</b>")
+        safe = html.escape(channel_name)   # «<3 Música» rompía el texto enriquecido
+        title = QLabel(f"<b>¿Borrar el canal «{safe}»?</b>")
         title.setStyleSheet(f"color: {TEXT_MAIN}; font-size: 12pt;")
         title.setWordWrap(True); l.addWidget(title)
         warn = QLabel(f"Todas las aplicaciones asignadas a este canal se moverán "
                       f"a <b>System</b>. Esta acción no se puede deshacer.")
         warn.setObjectName("DangerWarn"); warn.setWordWrap(True); l.addWidget(warn)
-        help_lbl = QLabel(f"Escribe «<b>{channel_name}</b>» para confirmar:")
+        help_lbl = QLabel(f"Escribe «<b>{safe}</b>» para confirmar:")
         help_lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10pt;")
         help_lbl.setWordWrap(True); l.addWidget(help_lbl)
         self.edit = QLineEdit(); self.edit.setPlaceholderText(channel_name)
@@ -1766,7 +1822,10 @@ class DeleteConfirmDialog(QDialog):
         l.addWidget(bb)
 
     def _on_text_changed(self, text):
-        self._ok_btn.setEnabled(text.strip() == self._channel_name)
+        # Se compara normalizado: el nombre guardado lleva ’ en lugar de ' (ver
+        # sanitize_channel_name) y si no, «Miki's» no se podía borrar nunca.
+        self._ok_btn.setEnabled(
+            sanitize_channel_name(text) == sanitize_channel_name(self._channel_name))
 
     def _on_return(self):
         if self._ok_btn.isEnabled(): self.accept()
@@ -2101,7 +2160,7 @@ class ProcessTable(QTableWidget):
         f = it1.font(); f.setBold(True); it1.setFont(f)
         self.setItem(row, 1, it1)
 
-        combo = QComboBox()
+        combo = no_wheel(QComboBox())
         combo.setProperty("app_key", app_key)
         self._fill_combo(combo, ch_map, unrouted=False)
         combo.setMinimumHeight(32); combo.setMaximumHeight(34)
@@ -2110,11 +2169,16 @@ class ProcessTable(QTableWidget):
         self.combos[app_key] = combo
 
     def _update_row(self, row, proc, ch_map):
-        icon = self._get_icon_for(proc.binary, proc.icon_name, proc.icon_path, proc.name)
-        self.item(row, 0).setIcon(icon)
-        self.item(row, 0).setToolTip(proc.name)
-
-        self.item(row, 1).setText(proc.name)
+        it0, it1 = self.item(row, 0), self.item(row, 1)
+        # Icono y textos solo cuando cambian (esto corre 4 veces por segundo)
+        icon_key = (proc.binary, proc.icon_name, proc.icon_path, proc.name)
+        if it0.data(Qt.ItemDataRole.UserRole + 1) != icon_key:
+            it0.setIcon(self._get_icon_for(proc.binary, proc.icon_name,
+                                           proc.icon_path, proc.name))
+            it0.setData(Qt.ItemDataRole.UserRole + 1, icon_key)
+            it0.setToolTip(proc.name)
+        if it1.text() != proc.name:
+            it1.setText(proc.name)
         tip = [proc.name]
         if proc.app_key.startswith("steam:"):
             tip.append(f"Steam · AppID {proc.app_key.split(':', 1)[1]}")
@@ -2123,10 +2187,12 @@ class ProcessTable(QTableWidget):
         if proc.stream_count > 1:
             tip.append(f"{proc.stream_count} flujos de audio agrupados"
                        + (" (en canales distintos)" if proc.mixed_channels else ""))
-        self.item(row, 1).setToolTip("\n".join(tip))
+        tip = "\n".join(tip)
+        if it1.toolTip() != tip:
+            it1.setToolTip(tip)
 
         combo = self.combos.get(proc.app_key)
-        if combo is not None:
+        if combo is not None and not combo.view().isVisible():
             # Si la app suena directamente en un dispositivo físico (no en un canal
             # korvex_ch_*), se muestra así en vez de fingir un canal que no es.
             unrouted = proc.current_channel_sink_name not in ch_map
@@ -2189,7 +2255,7 @@ class OutputPage(QWidget):
         t = QLabel("Salida Maestra (Hardware)"); t.setObjectName("PageTitle"); l.addWidget(t)
         s = QLabel("Selecciona el dispositivo físico. Solo hay que configurarlo una vez.")
         s.setObjectName("SubTitle"); s.setWordWrap(True); l.addWidget(s)
-        self.combo = QComboBox(); self.combo.setFixedHeight(46)
+        self.combo = no_wheel(QComboBox()); self.combo.setFixedHeight(46)
         self.combo.setStyleSheet(
             f"font-size: 11pt; font-weight: bold; background-color: {PANEL_BG};")
         # activated (y no currentIndexChanged): también salta al elegir el
@@ -2198,6 +2264,7 @@ class OutputPage(QWidget):
         l.addWidget(self.combo)
         self.lbl_fallback = QLabel()
         self.lbl_fallback.setObjectName("DangerWarn"); self.lbl_fallback.setWordWrap(True)
+        self.lbl_fallback.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_fallback.hide(); l.addWidget(self.lbl_fallback)
         info = QFrame(); info.setObjectName("ChannelStrip")
         il = QVBoxLayout(info); il.setContentsMargins(24, 20, 24, 20)
@@ -2208,15 +2275,24 @@ class OutputPage(QWidget):
 
     @pyqtSlot(object)
     def on_state_updated(self, state):
-        self.combo.blockSignals(True)
-        cd = self.combo.currentData(); self.combo.clear()
-        for s in state.physical_sinks:
-            self.combo.addItem(s["description"], s["name"])
-        idx = self.combo.findData(state.current_output_sink)
-        if idx < 0 and cd: idx = self.combo.findData(cd)
-        if idx >= 0: self.combo.setCurrentIndex(idx)
-        elif self.combo.count() > 0: self.combo.setCurrentIndex(0)
-        self.combo.blockSignals(False)
+        # Solo se reconstruye si cambia la lista de dispositivos: rehacerla cada
+        # 250 ms cerraba/reiniciaba el desplegable mientras lo tenías abierto.
+        items = [(s["description"], s["name"]) for s in state.physical_sinks]
+        current_items = [(self.combo.itemText(i), self.combo.itemData(i))
+                         for i in range(self.combo.count())]
+        if not self.combo.view().isVisible():
+            self.combo.blockSignals(True)
+            cd = self.combo.currentData()
+            if items != current_items:
+                self.combo.clear()
+                for desc, name in items:
+                    self.combo.addItem(desc, name)
+            idx = self.combo.findData(state.current_output_sink)
+            if idx < 0 and cd: idx = self.combo.findData(cd)
+            if idx < 0 and self.combo.count() > 0: idx = 0
+            if idx >= 0 and idx != self.combo.currentIndex():
+                self.combo.setCurrentIndex(idx)
+            self.combo.blockSignals(False)
         pref = state.preferred_output_sink
         if pref and state.current_output_sink and pref != state.current_output_sink:
             name = state.preferred_output_desc or (
@@ -2369,28 +2445,69 @@ class MainWindow(QMainWindow):
         self.worker.state_updated.connect(self.output_page.on_state_updated)
         self.worker.peaks_updated.connect(self.channels_page.on_peaks_updated)
 
-        self.worker.error_occurred.connect(lambda m: log("SIGNAL", m))
+        self.worker.error_occurred.connect(self._on_fatal_error)
         self.worker.operation_finished.connect(self._on_op_finished)
         self.worker.finished.connect(lambda: log("WORKER", "finished"))
+        self.worker.finished.connect(self.thread.quit, Qt.ConnectionType.DirectConnection)
         self.shutdown_requested.connect(self.worker.stop)
         self.channels_page.add_channel_requested.connect(self.worker.add_channel)
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
         self.thread.started.connect(self.worker.start)
         self.thread.start()
 
+    def _on_fatal_error(self, msg):
+        log("SIGNAL", msg)
+        QMessageBox.critical(self, "Error de audio",
+            f"{msg}\n\nCierra y vuelve a abrir KORVEX Audio Console.")
+
     def _on_op_finished(self, success, msg):
         if not success: QMessageBox.warning(self, "Error", msg)
 
     def closeEvent(self, event):
         self.hide()
-        self.shutdown_requested.emit()
         if self.thread.isRunning():
-            self.thread.quit(); self.thread.wait(2000)
+            # stop() corre en el hilo del worker y, al acabar, cierra ese hilo
+            # (finished -> quit). Llamar a quit() aquí directamente podía cerrar
+            # el hilo ANTES de que stop() llegara a ejecutarse si en ese momento
+            # el worker estaba en mitad de un sondeo: el audio se quedaba en los
+            # canales virtuales.
+            self.shutdown_requested.emit()
+            # Margen amplio: con muchas apps abiertas devolverlas a la salida
+            # real lleva su tiempo, y salir con el hilo vivo aborta el proceso.
+            if not self.thread.wait(8000):
+                log("STOP", "el worker no terminó a tiempo")
+                self.thread.quit(); self.thread.wait(1000)
         event.accept()
 
 # ======================================================================
 # ENTRY
 # ======================================================================
+def _instance_socket_path() -> str:
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/korvex-{os.getuid()}"
+    return os.path.join(base, "korvex-audio-console.sock")
+
+def _notify_running_instance() -> bool:
+    """Si ya hay una ventana abierta, le pide que se muestre y devuelve True.
+    Dos instancias a la vez se borrarían los canales la una a la otra
+    (cada una limpia al arrancar los módulos korvex_* que encuentra)."""
+    sock = QLocalSocket()
+    sock.connectToServer(_instance_socket_path())
+    if not sock.waitForConnected(500): return False
+    sock.abort()   # basta con conectar: la otra instancia se muestra al recibirla
+    return True
+
+def _wait_for_audio_server(timeout: float = 20.0) -> Optional[Exception]:
+    """Al iniciar sesión con autostart, la app puede arrancar antes que
+    PipeWire: se espera un poco antes de dar error."""
+    deadline = time.time() + timeout
+    while True:
+        try:
+            with pulsectl.Pulse('korvex-check') as p: p.server_info()
+            return None
+        except Exception as e:
+            if time.time() >= deadline: return e
+            time.sleep(1.0)
+
 def main():
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
@@ -2400,18 +2517,51 @@ def main():
     # En Wayland el icono de la barra de tareas sale del .desktop con este nombre
     app.setDesktopFileName("korvex-audio-console")
 
+    if _notify_running_instance():
+        log("START", "Ya hay una ventana abierta: se muestra esa")
+        sys.exit(0)
+
     icon = _get_app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
 
     app.setStyleSheet(STYLESHEET)
     migrate_legacy_install()
-    try:
-        with pulsectl.Pulse('korvex-check') as p: p.server_info()
-    except Exception as e:
-        QMessageBox.critical(None, "Error", f"No se pudo conectar a PulseAudio:\n{e}")
+    err = _wait_for_audio_server()
+    if err is not None:
+        QMessageBox.critical(None, "Error",
+            f"No se pudo conectar con el servidor de audio (PipeWire/PulseAudio):\n{err}")
         sys.exit(1)
-    w = MainWindow(); w.show(); sys.exit(app.exec())
+    w = MainWindow()
+
+    # Instancia única: las siguientes ejecuciones solo traen esta ventana al frente
+    server = QLocalServer(app)
+    QLocalServer.removeServer(_instance_socket_path())   # socket huérfano de un cierre brusco
+    if server.listen(_instance_socket_path()):
+        def _on_conn():
+            c = server.nextPendingConnection()
+            if c: c.disconnectFromServer()
+            w.showNormal(); w.raise_(); w.activateWindow()
+        server.newConnection.connect(_on_conn)
+    else:
+        log("START", f"instancia única no disponible: {server.errorString()}")
+
+    # Ctrl+C en la terminal o SIGTERM (apagado, kill): cerrar limpio para
+    # devolver el audio del sistema a su salida original.
+    def _on_signal(signum, _frame):
+        log("STOP", f"Señal {signum} recibida")
+        QTimer.singleShot(0, w.close)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        try: signal.signal(sig, _on_signal)
+        except Exception: pass
+    # Python solo atiende señales cuando el intérprete corre algo: un timer
+    # vacío le da paso aunque Qt esté esperando eventos.
+    sig_timer = QTimer(app); sig_timer.timeout.connect(lambda: None); sig_timer.start(300)
+
+    w.show()
+    code = app.exec()
+    server.close()
+    sys.exit(code)
 
 if __name__ == "__main__":
     main()
