@@ -1103,14 +1103,15 @@ class AudioWorker(QObject):
         elif not target:
             log("OUTPUT", "No hay ningún dispositivo de salida físico disponible")
 
-    def _enforce_default_sink(self):
+    def _enforce_default_sink(self, current: Optional[str] = None):
         """Las apps deben entrar por un canal. Si la salida por defecto acaba en
         el Master o en un dispositivo físico (WirePlumber la cambia sola al
         desconectar/conectar auriculares), se devuelve a System."""
-        try:
-            current = self.pulse.server_info().default_sink_name or ""
-        except Exception as e:
-            log_once("POLL", f"server_info: {e}"); return
+        if current is None:
+            try:
+                current = self.pulse.server_info().default_sink_name or ""
+            except Exception as e:
+                log_once("POLL", f"server_info: {e}"); return
         if current.startswith(self.CHANNEL_PREFIX): return
         so = self._get_sink_by_name(f"{self.CHANNEL_PREFIX}system")
         if so:
@@ -1384,6 +1385,7 @@ class AudioWorker(QObject):
         state = AppState()
         now = time.time()
         all_sinks_list = self.pulse.sink_list()   # una sola consulta por sondeo
+        server_default = self.pulse.server_info().default_sink_name or ""
         raw = self._get_current_channels_raw(all_sinks_list)
         assignments = self.config.get("assignments", {})
         all_sinks_by_idx = {s.index: s for s in all_sinks_list}
@@ -1479,8 +1481,10 @@ class AudioWorker(QObject):
                 or (self._active_output and self._active_output not in phys_names):
             self._update_output_routing()
         self._poll_count += 1
-        if self._poll_count % 8 == 0:   # cada ~2 s basta
-            self._enforce_default_sink()
+        # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
+        # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
+        # sin pasar por su canal (sin su volumen) hasta devolverlo a System.
+        self._enforce_default_sink(server_default)
         for key, g in groups.items():
             ident = g["ident"]
             psi, pch = pick_principal_stream(g["streams"])
