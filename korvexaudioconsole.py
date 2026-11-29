@@ -1087,19 +1087,32 @@ class AudioWorker(QObject):
                     f"source={sink_name}.monitor sink={self.MASTER_SINK_NAME} "
                     f"source_dont_move=true sink_dont_move=true{self._lb_extra}", key)
 
-    def _pick_output_target(self, physical_names: List[str]) -> str:
+    def _pick_output_target(self, physical: List[dict]) -> str:
         """La salida elegida si está conectada; si no (p. ej. auriculares
-        Bluetooth apagados), un respaldo para no quedarse sin sonido."""
+        Bluetooth apagados), un respaldo para no quedarse sin sonido: la que
+        sonaba, la que había por defecto o, si no, la que elegiría WirePlumber
+        (dispositivo real con más prioridad, no un sink virtual)."""
+        names = [d["name"] for d in physical]
         preferred = self.config.get("output_sink", "")
-        if preferred in physical_names: return preferred
+        if preferred in names: return preferred
         for cand in (self._active_output, self._original_default_sink_name):
-            if cand and cand in physical_names: return cand
-        return physical_names[0] if physical_names else ""
+            if cand and cand in names: return cand
+        if not physical: return ""
+        return max(physical, key=lambda d: d.get("rank", (0, 0)))["name"]
+
+    @staticmethod
+    def _sink_rank(s) -> tuple:
+        pl = s.proplist or {}
+        virtual = (s.name == "auto_null" or
+                   (not pl.get("device.api") and
+                    "null" in (pl.get("factory.name", "") or "")))
+        try: prio = int(pl.get("priority.session", "0") or 0)
+        except ValueError: prio = 0
+        return (0 if virtual else 1, prio)
 
     def _update_output_routing(self):
         if not self.pulse: return
-        phys = [s["name"] for s in self._get_physical_sinks_raw()]
-        target = self._pick_output_target(phys)
+        target = self._pick_output_target(self._get_physical_sinks_raw())
         self._unload_module("lb:master->output")
         self._active_output = ""
         if target:
@@ -1240,7 +1253,7 @@ class AudioWorker(QObject):
 
     def _get_physical_sinks_raw(self, sinks=None):
         if not self.pulse: return []
-        return [{"name": s.name, "description": s.description}
+        return [{"name": s.name, "description": s.description, "rank": self._sink_rank(s)}
                 for s in (sinks if sinks is not None else self.pulse.sink_list())
                 if not s.name.startswith(self.CHANNEL_PREFIX)
                 and s.name != self.MASTER_SINK_NAME]
@@ -1499,10 +1512,9 @@ class AudioWorker(QObject):
             self._save_config()
 
         # Salida física: seguir a la preferida cuando se conecta/desconecta
-        phys_names = [s.name for s in all_sinks_list
-                      if not s.name.startswith(self.CHANNEL_PREFIX)
-                      and s.name != self.MASTER_SINK_NAME]
-        if self._pick_output_target(phys_names) != self._active_output \
+        physical = self._get_physical_sinks_raw(all_sinks_list)
+        phys_names = [d["name"] for d in physical]
+        if self._pick_output_target(physical) != self._active_output \
                 or (self._active_output and self._active_output not in phys_names):
             self._update_output_routing()
         self._poll_count += 1
@@ -1521,7 +1533,7 @@ class AudioWorker(QObject):
                 stream_count=len(g["streams"]),
                 mixed_channels=len({ch for _, ch in g["streams"]}) > 1))
 
-        state.physical_sinks = self._get_physical_sinks_raw(all_sinks_list)
+        state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")
         state.preferred_output_desc = self.config.get("output_sink_desc", "")
