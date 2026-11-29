@@ -723,6 +723,7 @@ class AudioWorker(QObject):
         self._volume_checked: set = set()   # flujos ya revisados por _restore_app_volumes
         self._last_sink_set: Dict[str, float] = {}   # sink -> cuándo le pusimos vol/mute
         self._graph_ready_at = 0.0
+        self._lb_extra = ""   # argumentos extra de module-loopback (ver _detect_server)
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
@@ -733,6 +734,18 @@ class AudioWorker(QObject):
         self._peak_timer: Optional[QTimer] = None
         log("INIT", f"pw-metadata={_HAS_PW_METADATA} pactl={_HAS_PACTL} "
                     f"pw-dump={_HAS_PW_DUMP} parec={_HAS_PAREC}")
+
+    def _detect_server(self):
+        """PipeWire no añade búfer en los loopbacks; PulseAudio clásico mete
+        200 ms por loopback si no se le dice nada (y aquí hay dos en serie:
+        canal -> Master -> salida), así que ahí se pide latencia baja."""
+        try:
+            name = self.pulse.server_info().server_name or ""
+        except Exception:
+            name = ""
+        is_pw = "pipewire" in name.lower()
+        self._lb_extra = "" if is_pw else " latency_msec=30"
+        log("INIT", f"Servidor de audio: {name or '?'}")
 
     def _start_peak_reader(self, sink_name: str):
         if not _HAS_PAREC: return
@@ -761,6 +774,7 @@ class AudioWorker(QObject):
         if self._running: return
         try:
             self.pulse = pulsectl.Pulse('korvex-worker')
+            self._detect_server()
             self._original_default_sink_name = self.pulse.server_info().default_sink_name
             if (self._original_default_sink_name or "").startswith(("korvex_", self.CHANNEL_PREFIX)):
                 self._original_default_sink_name = None   # restos de una sesión anterior
@@ -1002,7 +1016,7 @@ class AudioWorker(QObject):
             if key not in self._module_ids:
                 self._load_module("module-loopback",
                     f"source={sink_name}.monitor sink={self.MASTER_SINK_NAME} "
-                    f"source_dont_move=true sink_dont_move=true", key)
+                    f"source_dont_move=true sink_dont_move=true{self._lb_extra}", key)
 
     def _pick_output_target(self, physical_names: List[str]) -> str:
         """La salida elegida si está conectada; si no (p. ej. auriculares
@@ -1022,7 +1036,7 @@ class AudioWorker(QObject):
         if target:
             mid = self._load_module("module-loopback",
                 f"source={self.MASTER_SINK_NAME}.monitor sink={target} "
-                f"source_dont_move=true sink_dont_move=true", "lb:master->output")
+                f"source_dont_move=true sink_dont_move=true{self._lb_extra}", "lb:master->output")
             if mid is not None:
                 self._active_output = target
             if not self.config.get("output_sink"):
@@ -1293,6 +1307,7 @@ class AudioWorker(QObject):
         if self._stopping: return
         try:
             self.pulse = pulsectl.Pulse('korvex-reconnect')
+            self._detect_server()
             self._module_ids.clear()   # restos de un intento anterior a medias
             self._cleanup_ghost_modules()
             self._ensure_audio_graph()
@@ -1596,7 +1611,7 @@ class AudioWorker(QObject):
             key = f"lb:{sn}->master"
             lb = self._load_module("module-loopback",
                 f"source={sn}.monitor sink={self.MASTER_SINK_NAME} "
-                f"source_dont_move=true sink_dont_move=true", key)
+                f"source_dont_move=true sink_dont_move=true{self._lb_extra}", key)
             if lb is None:
                 self._unload_module(f"sink:{sn}")
                 raise RuntimeError("No se pudo crear loopback")
@@ -1705,7 +1720,7 @@ class AudioWorker(QObject):
             if self._create_null_sink(sink_name, desc) is None: return False
             lb = self._load_module("module-loopback",
                 f"source={sink_name}.monitor sink={self.MASTER_SINK_NAME} "
-                f"source_dont_move=true sink_dont_move=true", f"lb:{sink_name}->master")
+                f"source_dont_move=true sink_dont_move=true{self._lb_extra}", f"lb:{sink_name}->master")
             return lb is not None
 
         ok = build(new_desc)
