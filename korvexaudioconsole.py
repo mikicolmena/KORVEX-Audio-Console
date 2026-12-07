@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -62,6 +62,9 @@ def log_once(tag: str, msg: str):
     (para errores dentro del bucle de sondeo que se repetirían cada 250 ms)."""
     key = f"{tag}|{msg}"
     if key in _logged_once: return
+    # Muchos mensajes llevan índices o PIDs: sin límite, el conjunto crecería
+    # sin parar en una sesión de semanas en la bandeja
+    if len(_logged_once) > 1000: _logged_once.clear()
     _logged_once.add(key)
     log(tag, msg)
 
@@ -1961,7 +1964,7 @@ class AudioWorker(QObject):
         key = self._resolver.resolve(si).key
         if key not in pend:   # varios flujos de la misma app: vale el primero
             pend[key] = {"set": new_vol, "orig": cur_vol,
-                         "set_mute": new_mute, "orig_mute": cur_mute}
+                         "set_mute": new_mute, "orig_mute": cur_mute, "at": int(time.time())}
 
     @pyqtSlot()
     def _emit_peaks(self):
@@ -2172,6 +2175,7 @@ class AudioWorker(QObject):
                         elif fx.eq != clean_eq(eq) and not fx.set_params(eq, 0):
                             fx.stop()
                             if new.start(): self._fx[key] = new
+                            else: ok = False
                     else:
                         fx = self._fx.pop(key, None)
                         if fx: fx.stop()
@@ -2566,24 +2570,24 @@ class AudioWorker(QObject):
         try:
             if not self.pulse: raise PulseError("No connection")
             self.state_updated.emit(self._collect_state())
-        except (PulseError, OSError) as e:
-            # Un OSError cualquiera (p. ej. un proceso de /proc que acaba de
-            # terminar) no es una desconexión: reconstruir el grafo cortaría el
-            # audio. Solo se reconecta si el servidor no responde de verdad.
-            if not isinstance(e, PulseError) and self._pulse_alive():
+        except Exception as e:
+            # Solo se reconecta si el servidor no responde de verdad: un error
+            # suelto (un flujo que desaparece a mitad de sondeo, un proceso de
+            # /proc que acaba de terminar…) no es una desconexión, y rehacer el
+            # grafo cortaría el audio. Y al revés: pulsectl no siempre avisa de
+            # la desconexión con PulseError (a veces es un CallError).
+            if self._pulse_alive():
                 log_once("POLL", f"{type(e).__name__}: {e}")
                 return
             self._ops_lock.release(); released = True
             self._handle_pulse_disconnect(); return
-        except Exception as e:
-            log("ERROR", f"poll: {e}")
         finally:
             if not released:
                 try: self._ops_lock.release()
                 except Exception: pass
 
     def _pulse_alive(self) -> bool:
-        if not self.pulse: return False
+        if not self.pulse or getattr(self.pulse, "connected", None) is False: return False
         try:
             self.pulse.server_info(); return True
         except Exception:
@@ -2867,6 +2871,17 @@ class AudioWorker(QObject):
                                if isinstance(c, dict) and isinstance(c.get("name"), str)]
         if not isinstance(default.get("app_volume_restore"), dict):
             default["app_volume_restore"] = {}
+        # Apps que bajamos al cerrar y no han vuelto a abrirse en 60 días: se
+        # olvidan (si no, la lista crecía para siempre). Las de versiones
+        # anteriores, sin fecha, cuentan desde hoy.
+        now = int(time.time())
+        pend = default["app_volume_restore"]
+        for key in list(pend):
+            e = pend[key]
+            if not isinstance(e, dict) or not {"set", "orig", "set_mute", "orig_mute"} <= set(e):
+                pend.pop(key); continue
+            e.setdefault("at", now)
+            if now - int(e.get("at") or now) > 60 * 86400: pend.pop(key)
         if not any(c.get("name") == self.SYSTEM_CHANNEL_VISIBLE_NAME
                    for c in default.get("channels", [])):
             default.setdefault("channels", []).insert(0,
@@ -3440,6 +3455,15 @@ class AudioWorker(QObject):
             for b, c in list(self.config.get("assignments", {}).items()):
                 if c == dead_name:
                     self.config["assignments"][b] = self.SYSTEM_CHANNEL_VISIBLE_NAME
+            # El ducking no puede seguir apuntando a un canal que ya no existe
+            # (si luego se creaba otro con el mismo nombre, heredaba el papel)
+            duck = self.config.get("ducking")
+            if isinstance(duck, dict):
+                if duck.get("trigger") == sink_name:
+                    duck["trigger"] = ""; duck["enabled"] = False
+                    self._sync_ducking(set(self._channel_volumes) - {sink_name})
+                if isinstance(duck.get("targets"), list):
+                    duck["targets"] = [t for t in duck["targets"] if t != sink_name]
             self._stop_peak_reader(sink_name)
             self._unload_module(f"lb:{sink_name}->master")
             self._unload_module(f"lb:{sink_name}->master2")
@@ -5606,7 +5630,8 @@ class MainWindow(QMainWindow):
 
     def _on_install_finished(self, ok: bool, _msg: str):
         # Aquí y no en el diálogo: así se reinicia pase lo que pase con él
-        if ok: QTimer.singleShot(800, self.restart_app)
+        # Después de que el diálogo se cierre (a los 800 ms)
+        if ok: QTimer.singleShot(1200, self.restart_app)
 
     def restart_app(self):
         """Tras instalar una versión nueva: cerrar limpio y arrancar la nueva."""
@@ -5722,7 +5747,13 @@ class MainWindow(QMainWindow):
 # ENTRY
 # ======================================================================
 def _instance_socket_path() -> str:
-    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/korvex-{os.getuid()}"
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base or not os.path.isdir(base):
+        # Sin XDG_RUNTIME_DIR: carpeta propia (antes no se creaba y la
+        # instancia única no funcionaba)
+        base = f"/tmp/korvex-{os.getuid()}"
+        try: os.makedirs(base, mode=0o700, exist_ok=True)
+        except OSError: pass
     return os.path.join(base, "korvex-audio-console.sock")
 
 def _notify_running_instance(action: str = "") -> bool:
