@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -5202,7 +5202,7 @@ class SettingsPage(QWidget):
             "KORVEX mira en GitHub si hay una versión nueva y te avisa; puedes instalarla "
             "con un clic (te pedirá tu contraseña).")
         prefs = load_ui_prefs()
-        self.chk_updates = QCheckBox("Buscar actualizaciones al iniciar (una vez al día)")
+        self.chk_updates = QCheckBox("Buscar actualizaciones automáticamente (al iniciar y cada 6 horas)")
         self.chk_updates.setChecked(prefs["check_updates"])
         self.chk_updates.toggled.connect(self._on_updates_toggled)
         cl.addWidget(self.chk_updates)
@@ -5481,9 +5481,14 @@ class MainWindow(QMainWindow):
         self.thread.started.connect(self.worker.start)
         self.thread.start()
         self._update_tray()
-        prefs = load_ui_prefs()
-        if prefs["check_updates"] and time.time() - prefs["last_update_check"] > 20 * 3600:
-            QTimer.singleShot(8000, self._auto_check_updates)
+        # Actualizaciones: al arrancar y cada 6 h mientras siga abierta (si no,
+        # con la app siempre en la bandeja una versión nueva no se veía hasta
+        # el día siguiente)
+        QTimer.singleShot(8000, self._auto_check_updates)
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(6 * 3600 * 1000)
+        self._update_timer.timeout.connect(self._auto_check_updates)
+        self._update_timer.start()
 
     # ---------------- Acciones (atajos globales y --action) ----------------
     @pyqtSlot(str)
@@ -5529,7 +5534,11 @@ class MainWindow(QMainWindow):
 
     # ---------------- Actualizaciones ----------------
     def _auto_check_updates(self):
-        prefs = load_ui_prefs(); prefs["last_update_check"] = time.time(); save_ui_prefs(prefs)
+        prefs = load_ui_prefs()
+        if not prefs["check_updates"]: return
+        # (como mucho una consulta por hora aunque se abra y cierre muchas veces)
+        if time.time() - prefs["last_update_check"] < 3600: return
+        prefs["last_update_check"] = time.time(); save_ui_prefs(prefs)
         self.updater.check()
 
     def _on_update_checked(self, info: dict):
