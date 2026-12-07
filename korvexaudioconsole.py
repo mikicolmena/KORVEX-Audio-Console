@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -117,6 +117,9 @@ QPushButton#AppMuteBtn:hover {{ background-color: {PANEL_LIGHT}; border-color: {
 QPushButton#AppMuteBtn:checked {{ background-color: {DANGER_DIM}; border-color: {DANGER}; color: {DANGER}; }}
 QFrame#ChannelStrip[dragging="true"] {{ border: 1px solid {ACCENT}; background-color: {PANEL_LIGHT}; }}
 QLabel#DragGrip {{ color: {BORDER_HOVER}; font-size: 9pt; }}
+QPushButton#EqBtn {{ background-color: {PANEL_BG}; border: 1px solid {BORDER}; font-size: 8.5pt; padding: 0; border-radius: 8px; color: {TEXT_MUTED}; font-weight: 700; }}
+QPushButton#EqBtn:hover {{ background-color: {PANEL_LIGHT}; border-color: {BORDER_HOVER}; color: {TEXT_MAIN}; }}
+QPushButton#EqBtn[active="true"] {{ background-color: {ACCENT_DIM}; border-color: {ACCENT}; color: {ACCENT}; }}
 QLabel#UpdateBanner {{ color: {ACCENT}; font-size: 9.5pt; font-weight: 600; }}
 
 QPushButton {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 8px; padding: 8px 16px; color: {TEXT_MAIN}; font-weight: 600; }}
@@ -623,6 +626,7 @@ class ChannelInfo:
     sink_name: str; name: str; sink_index: int
     volume: int = 100; mute: bool = False; peak: float = 0.0; is_system: bool = False
     route: str = "both"     # con segunda salida: "both", "main" o "second"
+    eq: list = field(default_factory=lambda: [0.0, 0.0, 0.0])   # graves, medios, agudos (dB)
 
 @dataclass
 class ProcessInfo:
@@ -641,6 +645,11 @@ class AppState:
     second_output: dict = field(default_factory=dict)   # ver AudioWorker._second_cfg
     main_delay_ms: int = 0
     delay_supported: bool = False        # retardo solo con PipeWire (pw-loopback)
+    sources: List[Dict[str, str]] = field(default_factory=list)   # micros físicos
+    mic: dict = field(default_factory=dict)          # ver AudioWorker._mic_cfg
+    ducking: dict = field(default_factory=dict)      # ver AudioWorker._duck_cfg
+    fx_supported: bool = False                       # filtros (EQ/micro) disponibles
+    pitch_supported: bool = False                    # plugin rubberband instalado
     processes: List[ProcessInfo] = field(default_factory=list)
     physical_sinks: List[Dict[str, str]] = field(default_factory=list)
     current_output_sink: str = ""        # salida que suena AHORA
@@ -944,15 +953,18 @@ class PeakReader(threading.Thread):
     GAIN = 1.8
 
     def __init__(self, sink_name: str, cache: dict, lock: threading.Lock,
-                 stream_index: Optional[int] = None):
-        """Lee el nivel del monitor de un canal (sink_name = korvex_ch_*) o,
-        con stream_index, el de un flujo concreto de una app (sink_name es
-        entonces la clave "app:…" con la que se publica el nivel)."""
+                 stream_index: Optional[int] = None, device: Optional[str] = None):
+        """Lee el nivel del monitor de un canal (sink_name = korvex_ch_*); con
+        stream_index, el de un flujo concreto de una app; con device, el de
+        esa fuente (p. ej. el micro). sink_name es la clave con la que se
+        publica el nivel ("app:…", "mic", "duck:…")."""
         super().__init__(daemon=True, name=f"PeakReader-{sink_name}")
         self.sink_name = sink_name
         self.stream_index = stream_index
-        self.source_arg = (f"--monitor-stream={stream_index}" if stream_index is not None
-                           else f"--device={sink_name}.monitor")
+        self.device = device
+        if stream_index is not None: self.source_arg = f"--monitor-stream={stream_index}"
+        elif device: self.source_arg = f"--device={device}"
+        else: self.source_arg = f"--device={sink_name}.monitor"
         self.cache = cache
         self.lock = lock
         self._stop_flag = threading.Event()
@@ -1147,6 +1159,191 @@ class LoopbackProcess:
                 continue
 
 # ======================================================================
+# FILTROS DE PIPEWIRE (ecualizador y cambio de voz)
+# ======================================================================
+# Bandas del ecualizador: (nombre, filtro de PipeWire, frecuencia, Q)
+EQ_BANDS = (("low", "bq_lowshelf", 120.0, 0.7),
+            ("mid", "bq_peaking", 1200.0, 0.8),
+            ("high", "bq_highshelf", 6000.0, 0.7))
+EQ_MAX_DB = 12
+
+def ladspa_dirs() -> List[str]:
+    dirs = [d for d in (os.environ.get("LADSPA_PATH") or "").split(":") if d]
+    return dirs + ["/usr/lib/ladspa", "/usr/lib/x86_64-linux-gnu/ladspa",
+                   "/usr/lib64/ladspa", "/usr/local/lib/ladspa"]
+
+def rubberband_available() -> bool:
+    """Plugin del cambio de tono (paquete rubberband-ladspa)."""
+    return any(os.path.isfile(os.path.join(d, "ladspa-rubberband.so")) for d in ladspa_dirs())
+
+def eq_is_flat(eq) -> bool:
+    return not eq or all(abs(float(g)) < 0.05 for g in eq)
+
+def clean_eq(eq) -> List[float]:
+    try:
+        vals = [max(-EQ_MAX_DB, min(EQ_MAX_DB, round(float(g), 1))) for g in list(eq)[:3]]
+    except (TypeError, ValueError):
+        vals = []
+    return (vals + [0.0, 0.0, 0.0])[:3]
+
+class FilterProcess:
+    """Un proceso `pipewire -c <conf>` con module-filter-chain: ecualizador
+    (biquads de PipeWire) y, si se pide, cambio de tono (LADSPA rubberband).
+    Los mandos se cambian en directo con pw-cli, sin cortar el audio."""
+    PREFIX = "korvex_fx_"
+
+    def __init__(self, name: str, capture_target: str, capture_is_sink: bool,
+                 playback: dict, channels: int, eq, pitch: float = 0.0):
+        self.name = name
+        self.node_in = f"{self.PREFIX}{name}_in"
+        self.capture_target, self.capture_is_sink = capture_target, capture_is_sink
+        self.playback = dict(playback)
+        self.playback.setdefault("node.name", f"{self.PREFIX}{name}_out")
+        self.channels = channels
+        self.eq = clean_eq(eq)
+        self.pitch = float(pitch or 0.0)
+        self.proc: Optional[subprocess.Popen] = None
+        self.started_at = 0.0
+        self._node_id: Optional[int] = None
+
+    @staticmethod
+    def conf_dir() -> str:
+        return os.path.join(os.path.expanduser("~/.cache/korvex-audio-console"), "filters")
+
+    def structure(self) -> tuple:
+        """Lo que obliga a reiniciar el proceso si cambia (el resto va en directo)."""
+        return (self.capture_target, self.capture_is_sink, tuple(sorted(self.playback.items())),
+                self.channels, abs(self.pitch) >= 0.05)
+
+    def _q(self, v) -> str:
+        return '"' + str(v).replace("\\", "").replace('"', "") + '"'
+
+    def _conf(self) -> str:
+        nodes, links = [], []
+        prev = None
+        for (band, label, freq, q), gain in zip(EQ_BANDS, self.eq):
+            nodes.append(f'{{ type = builtin name = {band} label = {label} '
+                         f'control = {{ "Freq" = {freq} "Q" = {q} "Gain" = {gain} }} }}')
+            if prev: links.append(f'{{ output = "{prev}:Out" input = "{band}:In" }}')
+            prev = band
+        if abs(self.pitch) >= 0.05:
+            nodes.append('{ type = ladspa name = pitch plugin = ladspa-rubberband '
+                         'label = rubberband-live-pitchshifter-mono '
+                         f'control = {{ "Semitones" = {self.pitch} }} }}')
+            links.append(f'{{ output = "{prev}:Out" input = "pitch:Input" }}')
+        pos = "[ MONO ]" if self.channels == 1 else "[ FL FR ]"
+        cap = (f'node.name = {self._q(self.node_in)} target.object = {self._q(self.capture_target)} '
+               f'stream.capture.sink = {"true" if self.capture_is_sink else "false"} '
+               f'node.dont-reconnect = true node.passive = true '
+               f'audio.channels = {self.channels} audio.position = {pos}')
+        play = " ".join(f"{k} = {self._q(v)}" for k, v in self.playback.items())
+        play += f' node.dont-reconnect = true audio.channels = {self.channels} audio.position = {pos}'
+        return f"""# Generado por KORVEX Audio Console: no editar
+context.properties = {{ log.level = 1 }}
+context.spa-libs = {{
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+}}
+context.modules = [
+    {{ name = libpipewire-module-rt flags = [ ifexists nofail ] }}
+    {{ name = libpipewire-module-protocol-native }}
+    {{ name = libpipewire-module-client-node }}
+    {{ name = libpipewire-module-adapter }}
+    {{ name = libpipewire-module-filter-chain
+      args = {{
+        node.description = {self._q("KORVEX " + self.name)}
+        media.name = {self._q("KORVEX " + self.name)}
+        filter.graph = {{
+          nodes = [ {" ".join(nodes)} ]
+          links = [ {" ".join(links)} ]
+        }}
+        capture.props = {{ {cap} }}
+        playback.props = {{ {play} }}
+      }}
+    }}
+]
+"""
+
+    def start(self) -> bool:
+        self.started_at = time.time(); self._node_id = None
+        try:
+            os.makedirs(self.conf_dir(), exist_ok=True)
+            path = os.path.join(self.conf_dir(), f"{self.name}.conf")
+            with open(path, "w", encoding="utf-8") as f: f.write(self._conf())
+            self.proc = subprocess.Popen(["pipewire", "-c", path],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         start_new_session=True)
+            return True
+        except OSError as e:
+            log("FX", f"{self.name}: {e}")
+            self.proc = None
+            return False
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        if self.proc is None: return
+        try:
+            self.proc.terminate()
+            try: self.proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                self.proc.kill(); self.proc.wait(timeout=1.0)
+        except Exception:
+            pass
+        self.proc = None
+
+    def _find_node(self) -> Optional[int]:
+        if self._node_id is not None: return self._node_id
+        try:
+            out = subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=3).stdout
+            for o in json.loads(out or "[]"):
+                if o.get("type") == "PipeWire:Interface:Node" and \
+                        (o.get("info") or {}).get("props", {}).get("node.name") == self.node_in:
+                    self._node_id = int(o["id"]); break
+        except Exception as e:
+            log_once("FX", f"pw-dump: {e}")
+        return self._node_id
+
+    def set_params(self, eq, pitch: float) -> bool:
+        """Cambia los mandos en directo. False si hace falta reiniciar
+        (p. ej. activar/quitar el cambio de tono)."""
+        eq = clean_eq(eq); pitch = float(pitch or 0.0)
+        if (abs(pitch) >= 0.05) != (abs(self.pitch) >= 0.05): return False
+        nid = self._find_node()
+        if nid is None: return False
+        params = " ".join(f'"{band}:Gain" {g}' for (band, *_), g in zip(EQ_BANDS, eq))
+        if abs(pitch) >= 0.05: params += f' "pitch:Semitones" {pitch}'
+        try:
+            r = subprocess.run(["pw-cli", "s", str(nid), "Props", f"{{ params = [ {params} ] }}"],
+                               capture_output=True, text=True, timeout=3)
+            if r.returncode != 0: return False
+        except Exception:
+            return False
+        self.eq, self.pitch = eq, pitch
+        return True
+
+    @classmethod
+    def kill_orphans(cls):
+        """Filtros de una sesión anterior que se cerró de golpe."""
+        conf_dir = cls.conf_dir().encode()
+        my_rt = (os.environ.get("XDG_RUNTIME_DIR") or "").encode()
+        for d in os.listdir("/proc"):
+            if not d.isdigit(): continue
+            try:
+                if os.stat(f"/proc/{d}").st_uid != os.getuid(): continue
+                with open(f"/proc/{d}/cmdline", "rb") as f:
+                    args = f.read().split(b"\0")
+                if os.path.basename(args[0]) != b"pipewire" or b"-c" not in args: continue
+                if not any(a.startswith(conf_dir) for a in args): continue
+                with open(f"/proc/{d}/environ", "rb") as f:
+                    if b"XDG_RUNTIME_DIR=" + my_rt not in f.read().split(b"\0"): continue
+                os.kill(int(d), signal.SIGTERM)
+                log("CLEANUP", f"filtro huérfano {d} terminado")
+            except (OSError, ValueError):
+                continue
+
+# ======================================================================
 # AUDIO WORKER
 # ======================================================================
 class AudioWorker(QObject):
@@ -1161,6 +1358,9 @@ class AudioWorker(QObject):
     CHANNEL_PREFIX = "korvex_ch_"
     OUR_PREFIX = "korvex_"
     ROUTES = ("both", "main", "second")
+    MIC_SOURCE = "korvex_mic"                # micrófono virtual que ven Discord/OBS
+    DUCK_THRESHOLD = 0.04                    # nivel del canal que activa el ducking
+    DUCK_HOLD = 0.9                          # s de silencio antes de volver a subir
     SYSTEM_CHANNEL_VISIBLE_NAME = "System"
 
     def __init__(self, config_path: str):
@@ -1199,6 +1399,12 @@ class AudioWorker(QObject):
         self._active_output: str = ""      # dispositivo físico al que va el Master
         self._active_second: str = ""      # dispositivo de la segunda salida (si suena)
         self._links: Dict[str, LoopbackProcess] = {}   # enlaces con retardo
+        self._fx: Dict[str, FilterProcess] = {}        # filtros (EQ de canales, micro)
+        self._mic_set_at = 0.0
+        self._mic_monitor_target = ""
+        self._duck_factor = 1.0                        # 1 = sin ducking
+        self._duck_last_voice = 0.0
+        self._duck_timer: Optional[QTimer] = None
         self._has_pw_loopback = False
         self._poll_count = 0
         self._poll_timer: Optional[QTimer] = None
@@ -1228,14 +1434,14 @@ class AudioWorker(QObject):
         """Qué vúmetros se leen: "channels" (Mezclador), "apps" (Aplicaciones)
         u "off" (ventana oculta/minimizada u otra pestaña). Cada vúmetro es un
         parec con 50 lecturas/s: solo se leen los que se están viendo."""
-        if mode not in ("channels", "apps", "off") or mode == self._meter_mode: return
+        if mode not in ("channels", "apps", "mic", "off") or mode == self._meter_mode: return
         old, self._meter_mode = self._meter_mode, mode
         # Lo que deja de verse: se para y se pone a 0 (que al volver no se vea
-        # el último nivel congelado)
+        # el último nivel congelado). El lector del ducking sigue siempre.
         zero = {}
         for key in list(self._peak_readers):
-            is_app = key.startswith("app:")
-            if mode == "off" or (mode == "channels") == is_app:
+            kind = self._reader_kind(key)
+            if kind != "duck" and kind != mode:
                 self._stop_peak_reader(key); zero[key] = 0.0
         if old == "channels" or mode == "off":
             zero.update({sn: 0.0 for sn in self._channel_volumes})
@@ -1244,6 +1450,7 @@ class AudioWorker(QObject):
         if mode == "off":
             if self._peak_timer: self._peak_timer.stop()
             return
+        # (los del micro arrancan en el siguiente sondeo, en _sync_mic)
         if self._running and not self._reconnecting:
             if self._peak_timer: self._peak_timer.start()
             if mode == "channels":
@@ -1256,12 +1463,22 @@ class AudioWorker(QObject):
         """Compatibilidad: True = vúmetros del mezclador, False = ninguno."""
         self.set_meter_mode("channels" if enabled else "off")
 
-    def _start_peak_reader(self, sink_name: str, stream_index: Optional[int] = None):
+    @staticmethod
+    def _reader_kind(key: str) -> str:
+        if key.startswith("app:"): return "apps"
+        if key.startswith("duck:"): return "duck"
+        if key == "mic": return "mic"
+        return "channels"
+
+    def _start_peak_reader(self, sink_name: str, stream_index: Optional[int] = None,
+                           device: Optional[str] = None, kind: Optional[str] = None):
         if not _HAS_PAREC: return
-        if self._meter_mode != ("apps" if stream_index is not None else "channels"): return
+        kind = kind or ("apps" if stream_index is not None else "channels")
+        # El del ducking va siempre; el resto, solo si se está viendo
+        if kind != "duck" and self._meter_mode != kind: return
         old = self._peak_readers.get(sink_name)
         if old is not None:
-            if old.stream_index != stream_index:
+            if old.stream_index != stream_index or old.device != device:
                 self._stop_peak_reader(sink_name)       # la app cambió de flujo principal
             elif old.is_alive():
                 return
@@ -1271,7 +1488,7 @@ class AudioWorker(QObject):
                 return
             else:
                 self._peak_readers.pop(sink_name, None)
-        reader = PeakReader(sink_name, self._peak_cache, self._peak_lock, stream_index)
+        reader = PeakReader(sink_name, self._peak_cache, self._peak_lock, stream_index, device)
         reader.start()
         self._peak_readers[sink_name] = reader
 
@@ -1335,6 +1552,8 @@ class AudioWorker(QObject):
         if self._reconnect_timer:
             self._reconnect_timer.stop()
         if self._save_timer: self._save_timer.stop()
+        if self._duck_timer: self._duck_timer.stop()
+        self._duck_factor = 1.0
         self._stop_all_peak_readers()
         acquired = self._ops_lock.acquire(timeout=2.0)
         if self.pulse:
@@ -1370,6 +1589,7 @@ class AudioWorker(QObject):
                 log("STOP", f"error devolviendo apps a la salida real: {e}")
             finally:
                 self._stop_links()
+                self._stop_fx()
                 self._unload_all_tracked_modules()
                 try: self.pulse.close()
                 except Exception: pass
@@ -1402,7 +1622,7 @@ class AudioWorker(QObject):
     def _emit_peaks(self):
         if not self._running or self._stopping or self._reconnecting: return
         with self._peak_lock:
-            snapshot = dict(self._peak_cache)
+            snapshot = {k: v for k, v in self._peak_cache.items() if not k.startswith("duck:")}
         for sn in list(snapshot.keys()):
             if self._channel_mutes.get(sn, False) or self._channel_volumes.get(sn, 100) == 0:
                 snapshot[sn] = 0.0
@@ -1438,6 +1658,9 @@ class AudioWorker(QObject):
         if not self.pulse: return
         try: LoopbackProcess.kill_orphans()
         except Exception as e: log("CLEANUP", f"pw-loopback: {e}")
+        try: FilterProcess.kill_orphans()
+        except Exception as e: log("CLEANUP", f"filtros: {e}")
+        self._fx.clear()
         try:
             for mod in self.pulse.module_list():
                 args = parse_module_args(mod.argument or "")
@@ -1584,25 +1807,61 @@ class AudioWorker(QObject):
         chans = [only] if only else list(self._get_current_channels_raw().keys())
         for sn in chans:
             want = self._wanted_mixes(sn)
+            eq = self._channel_eq(sn)
+            use_fx = not eq_is_flat(eq) and self._fx_supported()
             for mix, mix_sink in (("master", self.MASTER_SINK_NAME),
                                   ("master2", self.MASTER2_SINK_NAME)):
                 key = f"lb:{sn}->{mix}"
                 if mix in want and mix_sink in existing:
-                    if key not in self._module_ids:
-                        if self._load_module("module-loopback",
-                                f"source={sn}.monitor sink={mix_sink} "
-                                f"source_dont_move=true sink_dont_move=true{self._lb_extra}",
-                                key) is None:
-                            ok = False
-                elif key in self._module_ids:
-                    self._unload_module(key)
+                    if use_fx:
+                        # Con ecualizador: el enlace es un filtro de PipeWire
+                        self._unload_module(key)
+                        fx = self._fx.get(key)
+                        new = FilterProcess(f"{sn[len(self.CHANNEL_PREFIX):]}_{mix}", sn, True,
+                                            {"target.object": mix_sink}, 2, eq)
+                        if fx is None or fx.structure() != new.structure() or not fx.alive():
+                            if fx: fx.stop()
+                            if new.start(): self._fx[key] = new
+                            else: ok = False
+                        elif fx.eq != clean_eq(eq) and not fx.set_params(eq, 0):
+                            fx.stop()
+                            if new.start(): self._fx[key] = new
+                    else:
+                        fx = self._fx.pop(key, None)
+                        if fx: fx.stop()
+                        if key not in self._module_ids:
+                            if self._load_module("module-loopback",
+                                    f"source={sn}.monitor sink={mix_sink} "
+                                    f"source_dont_move=true sink_dont_move=true{self._lb_extra}",
+                                    key) is None:
+                                ok = False
+                else:
+                    if key in self._module_ids: self._unload_module(key)
+                    fx = self._fx.pop(key, None)
+                    if fx: fx.stop()
         return ok
+
+    def _fx_supported(self) -> bool:
+        """Los filtros (EQ, micro) necesitan PipeWire con sus herramientas."""
+        return self._has_pw_loopback and shutil.which("pipewire") is not None \
+            and shutil.which("pw-cli") is not None
+
+    def _stop_fx(self, prefix: str = ""):
+        for k in [k for k in self._fx if k.startswith(prefix)]:
+            self._fx.pop(k).stop()
+
+    def _channel_eq(self, sink_name: str) -> List[float]:
+        for c in self.config.get("channels", []):
+            if c.get("sink_name") == sink_name:
+                return clean_eq(c.get("eq"))
+        return [0.0, 0.0, 0.0]
 
     def _recreate_channel_loopbacks(self):
         if not self.pulse: return
         for k in [k for k in self._module_ids
                   if k.startswith("lb:") and (k.endswith("->master") or k.endswith("->master2"))]:
             self._unload_module(k)
+        self._stop_fx("lb:")
         self._sync_channel_links()
 
     def _ensure_second_mix(self):
@@ -1616,6 +1875,8 @@ class AudioWorker(QObject):
         else:
             for k in [k for k in self._module_ids if k.endswith("->master2")]:
                 self._unload_module(k)
+            for k in [k for k in self._fx if k.endswith("->master2")]:
+                self._fx.pop(k).stop()
             self._set_output_link("second", self.MASTER2_SINK_NAME, "", 0)
             self._unload_module(f"sink:{self.MASTER2_SINK_NAME}")
             self._active_second = ""
@@ -1779,6 +2040,7 @@ class AudioWorker(QObject):
             an = (si.proplist.get("application.name", "") or "").lower()
             if nn.startswith("loopback-"): return True
             if LoopbackProcess.PREFIX in nn: return True     # enlaces con retardo
+            if nn.startswith(FilterProcess.PREFIX): return True   # ecualizadores
             if "loopback" in nn and "output" in nn: return True
             if sn_.startswith("loopback from"): return True
             if mn.startswith("loopback from"): return True
@@ -1872,7 +2134,7 @@ class AudioWorker(QObject):
             cap = self._volume_cap()
             if cap and self._channel_volumes.get(sink_name, 100) > cap:
                 self._channel_volumes[sink_name] = cap
-            vol = self._channel_volumes.get(sink_name, 100) / 100.0
+            vol = self._effective_volume(sink_name) / 100.0
             self._last_sink_set[sink_name] = time.time()
             self.pulse.sink_volume_set(idx, pulsectl.PulseVolumeInfo([vol] * n))
             self.pulse.sink_mute(idx, bool(self._channel_mutes.get(sink_name, False)))
@@ -1892,10 +2154,13 @@ class AudioWorker(QObject):
             self._channel_volumes[sink_name] = svol
             self._channel_mutes[sink_name] = smute
             self._save_config(); return
-        want_vol = self._channel_volumes[sink_name]
+        want_vol = self._effective_volume(sink_name)
         want_mute = bool(self._channel_mutes.get(sink_name, False))
-        if svol == want_vol and smute == want_mute: return
-        if now - max(self._graph_ready_at, self._last_sink_set.get(sink_name, 0.0)) < 5.0:
+        if abs(svol - want_vol) <= (1 if want_vol != self._channel_volumes[sink_name] else 0) \
+                and smute == want_mute: return
+        if now - max(self._graph_ready_at, self._last_sink_set.get(sink_name, 0.0)) < 5.0 \
+                or want_vol != self._channel_volumes[sink_name]:
+            # (durante el ducking el sink está bajado a propósito: no es un cambio externo)
             self._apply_channel_sink_state(sink_name)
         else:
             cap = self._volume_cap()
@@ -1982,6 +2247,7 @@ class AudioWorker(QObject):
         # estado de otro (p. ej. no se le aplicaría el volumen del canal).
         self._sink_name_to_index.clear(); self._auto_moved_sis.clear()
         self._volume_checked.clear(); self._move_attempts.clear()
+        self._mic_monitor_target = ""; self._mic_set_at = 0.0
         self._last_peaks = {}
         try: self.peaks_updated.emit(zero)
         except Exception: pass
@@ -2157,6 +2423,22 @@ class AudioWorker(QObject):
                     else:
                         self.config.setdefault("second_output", {})["volume"] = v
                         self._save_config()
+        # Filtros de EQ caídos: relanzar (como mucho cada 5 s)
+        for key, fx in list(self._fx.items()):
+            if key.startswith("lb:") and not fx.alive() and now - fx.started_at > 5.0:
+                log("FX", f"{fx.name}: el filtro se cerró; se relanza")
+                fx.start()
+        try: sources = self.pulse.source_list()
+        except Exception: sources = []
+        self._sync_mic(sources, now)
+        self._sync_ducking(set(raw))
+        state.sources = self._physical_sources(sources)
+        mic = self._mic_cfg()
+        mic["active"] = any(so.name == self.MIC_SOURCE for so in sources)
+        state.mic = mic
+        state.ducking = self._duck_cfg()
+        state.fx_supported = self._fx_supported()
+        state.pitch_supported = rubberband_available()
         self._poll_count += 1
         # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
@@ -2187,6 +2469,7 @@ class AudioWorker(QObject):
         state.delay_supported = self._has_pw_loopback
         for sn, ci in state.channels.items():
             ci.route = self._channel_route(sn)
+            ci.eq = self._channel_eq(sn)
         state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")
@@ -2442,6 +2725,214 @@ class AudioWorker(QObject):
         return res
 
     # ------------------------------------------------------------------
+    # Ducking: bajar unos canales mientras suena otro (p. ej. Discord)
+    # ------------------------------------------------------------------
+    def _duck_cfg(self) -> dict:
+        d = self.config.get("ducking")
+        d = d if isinstance(d, dict) else {}
+        try: level = max(0, min(100, int(d.get("level", 30))))
+        except (TypeError, ValueError): level = 30
+        targets = [t for t in (d.get("targets") or []) if isinstance(t, str)]
+        return {"enabled": bool(d.get("enabled")), "trigger": str(d.get("trigger") or ""),
+                "targets": targets, "level": level}
+
+    def _effective_volume(self, sink_name: str) -> int:
+        vol = self._channel_volumes.get(sink_name, 100)
+        if self._duck_factor < 1.0:
+            d = self._duck_cfg()
+            if d["enabled"] and sink_name in d["targets"] and sink_name != d["trigger"]:
+                vol = int(round(vol * self._duck_factor))
+        return vol
+
+    def _sync_ducking(self, channels):
+        """Arranca/para lo que necesita el ducking según la configuración."""
+        d = self._duck_cfg()
+        on = d["enabled"] and d["trigger"] in channels and bool(d["targets"])
+        key = f"duck:{d['trigger']}"
+        for k in [k for k in self._peak_readers if k.startswith("duck:") and (not on or k != key)]:
+            self._stop_peak_reader(k)
+        if on:
+            self._start_peak_reader(key, device=f"{d['trigger']}.monitor", kind="duck")
+            if self._duck_timer is None:
+                self._duck_timer = QTimer(self); self._duck_timer.setInterval(50)
+                self._duck_timer.timeout.connect(self._duck_tick)
+            if not self._duck_timer.isActive(): self._duck_timer.start()
+        else:
+            if self._duck_timer: self._duck_timer.stop()
+            if self._duck_factor < 1.0: self._set_duck_factor(1.0, channels)
+
+    def _set_duck_factor(self, f: float, channels=None):
+        self._duck_factor = f
+        d = self._duck_cfg()
+        for sn in d["targets"]:
+            if sn != d["trigger"] and (channels is None or sn in channels):
+                self._apply_channel_sink_state(sn)
+
+    @pyqtSlot()
+    def _duck_tick(self):
+        if not self._running or self._stopping or self._reconnecting: return
+        if not self._ops_lock.acquire(blocking=False): return   # ocupado: siguiente tick
+        try:
+            d = self._duck_cfg()
+            if not d["enabled"]: return
+            now = time.time()
+            with self._peak_lock:
+                level = self._peak_cache.get(f"duck:{d['trigger']}", 0.0)
+            if level > self.DUCK_THRESHOLD and not self._channel_mutes.get(d["trigger"], False):
+                self._duck_last_voice = now
+            target = d["level"] / 100.0 if now - self._duck_last_voice < self.DUCK_HOLD else 1.0
+            f = self._duck_factor
+            # Baja rápido (~100 ms) y vuelve suave (~0,8 s)
+            f = max(target, f - 0.35) if target < f else min(target, f + 0.06)
+            if abs(f - self._duck_factor) > 1e-3:
+                self._set_duck_factor(f)
+        except Exception as e:
+            log_once("DUCK", f"{e}")
+        finally:
+            self._ops_lock.release()
+
+    @pyqtSlot(dict)
+    def set_ducking(self, cfg):
+        if not self._try_lock(timeout=2.0): return
+        try:
+            d = self.config.setdefault("ducking", {})
+            for k in ("enabled", "trigger", "targets", "level"):
+                if k in cfg: d[k] = cfg[k]
+            self._save_config()
+            self._sync_ducking(set(self._channel_volumes))
+        except Exception as e:
+            log("ERROR", f"set_ducking: {e}")
+        finally: self._unlock()
+
+    # ------------------------------------------------------------------
+    # Micrófono: fuente real -> filtro (EQ + tono) -> «KORVEX Mic» (virtual)
+    # ------------------------------------------------------------------
+    def _mic_cfg(self) -> dict:
+        m = self.config.get("mic")
+        m = m if isinstance(m, dict) else {}
+        def num(k, dflt, lo, hi):
+            try: return max(lo, min(hi, int(m.get(k, dflt))))
+            except (TypeError, ValueError): return dflt
+        try: pitch = max(-12.0, min(12.0, float(m.get("pitch", 0) or 0)))
+        except (TypeError, ValueError): pitch = 0.0
+        return {"enabled": bool(m.get("enabled")), "source": str(m.get("source") or ""),
+                "desc": str(m.get("desc") or ""), "volume": num("volume", 100, 0, 100),
+                "mute": bool(m.get("mute")), "eq": clean_eq(m.get("eq")),
+                "pitch": pitch, "monitor": bool(m.get("monitor"))}
+
+    def _physical_sources(self, sources) -> List[dict]:
+        res = []
+        for so in sources:
+            if so.name.startswith(self.OUR_PREFIX) or so.name.endswith(".monitor"): continue
+            if getattr(so, "monitor_of_sink", 0xFFFFFFFF) not in (0xFFFFFFFF, -1, None): continue
+            res.append({"name": so.name, "description": so.description})
+        return res
+
+    def _sync_mic(self, sources, now: float):
+        cfg = self._mic_cfg()
+        by_name = {so.name: so for so in sources}
+        phys = [d["name"] for d in self._physical_sources(sources)]
+        target = cfg["source"] if cfg["source"] in phys else ""
+        if cfg["enabled"] and not cfg["source"] and phys:
+            # Primera vez: el micro por defecto del sistema
+            try: dflt = self.pulse.server_info().default_source_name or ""
+            except Exception: dflt = ""
+            target = dflt if dflt in phys else phys[0]
+            m = self.config.setdefault("mic", {})
+            m["source"] = target
+            m["desc"] = next((so.description for so in sources if so.name == target), target)
+            self._save_config()
+        fx = self._fx.get("mic")
+        if not (cfg["enabled"] and target and self._fx_supported()):
+            if fx: self._fx.pop("mic").stop()
+            self._unload_module("lb:mic->monitor"); self._mic_monitor_target = ""
+            self._stop_peak_reader("mic")
+            return
+        pitch = cfg["pitch"] if rubberband_available() else 0.0
+        new = FilterProcess("mic", target, False,
+                            {"node.name": self.MIC_SOURCE, "media.class": "Audio/Source",
+                             "node.description": "KORVEX Mic"}, 1, cfg["eq"], pitch)
+        if fx is None or fx.structure() != new.structure() or \
+                (not fx.alive() and now - fx.started_at > 5.0):
+            if fx: fx.stop()
+            if new.start():
+                self._fx["mic"] = new
+                self._mic_set_at = 0.0
+                log("MIC", f"KORVEX Mic desde '{target}'")
+            return
+        elif fx.eq != cfg["eq"] or abs(fx.pitch - pitch) >= 0.05:
+            if not fx.set_params(cfg["eq"], pitch):
+                fx.stop(); self._fx.pop("mic", None)   # se recrea en el siguiente sondeo
+                return
+        src = by_name.get(self.MIC_SOURCE)
+        if src is None: return
+        # Volumen/mute del micro virtual (Discord puede tocarlo: se adopta)
+        svol = max(0, min(100, int(round(src.volume.value_flat * 100)))) if src.volume else 100
+        if svol != cfg["volume"] or bool(src.mute) != cfg["mute"]:
+            if self._mic_set_at == 0.0 or now - self._mic_set_at < 5.0:
+                self._apply_mic_state(src)
+            else:
+                m = self.config.setdefault("mic", {})
+                m["volume"], m["mute"] = svol, bool(src.mute)
+                self._save_config()
+        # Oírse (monitor) por la salida principal
+        want = self._active_output if cfg["monitor"] else ""
+        if want != getattr(self, "_mic_monitor_target", ""):
+            self._unload_module("lb:mic->monitor")
+            self._mic_monitor_target = ""
+            if want and self._load_module("module-loopback",
+                    f"source={self.MIC_SOURCE} sink={want} latency_msec=20 "
+                    f"source_dont_move=true sink_dont_move=true", "lb:mic->monitor") is not None:
+                self._mic_monitor_target = want
+        if self._meter_mode == "mic":
+            self._start_peak_reader("mic", device=self.MIC_SOURCE, kind="mic")
+
+    def _apply_mic_state(self, src=None):
+        try:
+            if src is None:
+                src = next((so for so in self.pulse.source_list()
+                            if so.name == self.MIC_SOURCE), None)
+            if src is None: return
+            cfg = self._mic_cfg()
+            n = len(src.volume.values) if src.volume and src.volume.values else 1
+            self._mic_set_at = time.time()
+            self.pulse.source_volume_set(src.index, pulsectl.PulseVolumeInfo([cfg["volume"] / 100.0] * n))
+            self.pulse.source_mute(src.index, cfg["mute"])
+        except Exception as e:
+            if not _is_index_error(e): log_once("MIC", f"volumen: {e}")
+
+    @pyqtSlot(dict)
+    def set_mic(self, changes):
+        """Cambia la config del micro (solo las claves que vengan)."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            m = self.config.setdefault("mic", {})
+            for k in ("enabled", "source", "desc", "volume", "mute", "eq", "pitch", "monitor"):
+                if k in changes: m[k] = changes[k]
+            if "source" in changes:
+                so = next((x for x in self.pulse.source_list() if x.name == changes["source"]), None)
+                if so: m["desc"] = so.description
+            self._save_config()
+            if "volume" in changes or "mute" in changes: self._apply_mic_state()
+            self._sync_mic(self.pulse.source_list(), time.time())
+        except Exception as e:
+            log("ERROR", f"set_mic: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(str, list)
+    def set_channel_eq(self, sink_name, eq):
+        if not self._try_lock(timeout=2.0): return
+        try:
+            for c in self.config.get("channels", []):
+                if c.get("sink_name") == sink_name:
+                    c["eq"] = clean_eq(eq); break
+            self._save_config()
+            self._sync_channel_links(only=sink_name)
+        except Exception as e:
+            log("ERROR", f"set_channel_eq: {e}")
+        finally: self._unlock()
+
+    # ------------------------------------------------------------------
     # Segunda salida, retardos y ruta de cada canal
     # ------------------------------------------------------------------
     @pyqtSlot(bool, str)
@@ -2599,6 +3090,7 @@ class AudioWorker(QObject):
             self._stop_peak_reader(sink_name)
             self._unload_module(f"lb:{sink_name}->master")
             self._unload_module(f"lb:{sink_name}->master2")
+            self._stop_fx(f"lb:{sink_name}->")
             self._unload_module(f"sink:{sink_name}")
             self.config["channels"] = [c for c in self.config.get("channels", [])
                                        if c.get("sink_name") != sink_name]
@@ -2655,6 +3147,7 @@ class AudioWorker(QObject):
         self._stop_peak_reader(sink_name)
         links = (f"lb:{sink_name}->master", f"lb:{sink_name}->master2")
         for k in links: self._unload_module(k)
+        self._stop_fx(f"lb:{sink_name}->")
         self._unload_module(f"sink:{sink_name}")
         self._sink_name_to_index.pop(sink_name, None)
 
@@ -2706,6 +3199,7 @@ class AudioWorker(QObject):
 class ChannelStrip(QFrame):
     volume_changed = pyqtSignal(str, int)
     mute_toggled = pyqtSignal(str)
+    eq_requested = pyqtSignal(str)
     rename_requested = pyqtSignal(str, str)
     delete_requested = pyqtSignal(str)
 
@@ -2734,7 +3228,9 @@ class ChannelStrip(QFrame):
         fm = self.lbl_name.fontMetrics()
         text_w = fm.horizontalAdvance(name)
         buttons_w = 0 if self.is_system else 50
-        return max(STRIP_MIN_W, min(STRIP_MAX_W, text_w + 24 + buttons_w + 12))
+        # Con el botón EQ al lado, MUTE necesita sitio para «MUTED»
+        min_w = STRIP_MIN_W + 24 if getattr(self, "_eq_visible", False) else STRIP_MIN_W
+        return max(min_w, min(STRIP_MAX_W, text_w + 24 + buttons_w + 12))
 
     def _apply_dynamic_width(self, name: str):
         w = self._compute_width(name)
@@ -2809,7 +3305,16 @@ class ChannelStrip(QFrame):
         self.btn_mute.setCheckable(True); self.btn_mute.setChecked(info.mute)
         self.btn_mute.setFixedHeight(32)
         self.btn_mute.clicked.connect(lambda: self.mute_toggled.emit(self.sink_name))
-        root.addWidget(self.btn_mute)
+        self.btn_eq = QPushButton("EQ"); self.btn_eq.setObjectName("EqBtn")
+        self.btn_eq.setFixedSize(36, 32)
+        self.btn_eq.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_eq.setToolTip("Ecualizador del canal")
+        self.btn_eq.clicked.connect(lambda: self.eq_requested.emit(self.sink_name))
+        self.btn_eq.hide()                     # se muestra si hay filtros (PipeWire)
+        self._eq: list = [0.0, 0.0, 0.0]
+        mrow = QHBoxLayout(); mrow.setContentsMargins(0, 0, 0, 0); mrow.setSpacing(6)
+        mrow.addWidget(self.btn_mute, 1); mrow.addWidget(self.btn_eq)
+        root.addLayout(mrow)
 
         self.update_state(info)
 
@@ -2838,6 +3343,21 @@ class ChannelStrip(QFrame):
 
     def _tooltip(self, name: str) -> str:
         return name if self.is_system else f"{name}\nArrastra para cambiarlo de sitio"
+
+    def set_eq_state(self, eq: list, supported: bool):
+        self._eq = list(eq)
+        if supported != getattr(self, "_eq_visible", False):
+            self._eq_visible = supported
+            self.btn_eq.setVisible(supported)
+            self._apply_dynamic_width(self._current_name)
+        active = not eq_is_flat(eq)
+        if self.btn_eq.property("active") != active:
+            self.btn_eq.setProperty("active", active)
+            self.btn_eq.style().unpolish(self.btn_eq); self.btn_eq.style().polish(self.btn_eq)
+        tip = "Ecualizador del canal" + ("" if not active else
+              " (activo: " + ", ".join(f"{n} {g:+g} dB" for n, g in
+                                       zip(("graves", "medios", "agudos"), eq) if g) + ")")
+        if self.btn_eq.toolTip() != tip: self.btn_eq.setToolTip(tip)
 
     def set_dragging(self, on: bool):
         self.setProperty("dragging", on)
@@ -2884,6 +3404,43 @@ class ChannelStrip(QFrame):
         self.btn_mute.setChecked(info.mute)
         self.btn_mute.setText("MUTED" if info.mute else "MUTE")
         self.btn_mute.blockSignals(False)
+
+# ======================================================================
+# EQ DIALOG
+# ======================================================================
+class EqDialog(QDialog):
+    """Graves / medios / agudos (±12 dB). Los cambios suenan al momento."""
+    eq_changed = pyqtSignal(list)
+    BAND_NAMES = ("Graves", "Medios", "Agudos")
+
+    def __init__(self, title: str, eq: list, parent=None, presets: Optional[dict] = None):
+        super().__init__(parent)
+        self.setWindowTitle("Ecualizador"); self.setModal(True); self.setFixedWidth(460)
+        l = QVBoxLayout(self); l.setContentsMargins(24, 24, 24, 24); l.setSpacing(12)
+        t = QLabel(title); t.setObjectName("SettingLabel"); t.setTextFormat(Qt.TextFormat.PlainText)
+        l.addWidget(t)
+        self.sliders = []
+        for name, g in zip(self.BAND_NAMES, clean_eq(eq)):
+            ls = LabeledSlider(name, -EQ_MAX_DB, EQ_MAX_DB, 1, "dB", live=True, signed=True)
+            ls.set_value(g, force=True)
+            ls.committed.connect(lambda _v: self._emit())
+            l.addWidget(ls); self.sliders.append(ls)
+        row = QHBoxLayout()
+        b_reset = QPushButton("Restablecer"); b_reset.clicked.connect(self._reset)
+        b_close = QPushButton("Cerrar"); b_close.setObjectName("PrimaryBtn")
+        b_close.clicked.connect(self.accept)
+        row.addWidget(b_reset); row.addStretch(); row.addWidget(b_close)
+        l.addLayout(row)
+
+    def values(self) -> list:
+        return [float(s.value()) for s in self.sliders]
+
+    def _emit(self):
+        self.eq_changed.emit(self.values())
+
+    def _reset(self):
+        for s in self.sliders: s.set_value(0, force=True)
+        self._emit()
 
 # ======================================================================
 # DELETE CONFIRM DIALOG
@@ -2954,6 +3511,7 @@ class AddChannelDialog(QDialog):
 class ChannelsPage(QWidget):
     add_channel_requested = pyqtSignal(str)
     reorder_requested = pyqtSignal(list)
+    channel_eq_requested = pyqtSignal(str, list)
 
     def __init__(self, worker):
         super().__init__()
@@ -3089,6 +3647,7 @@ class ChannelsPage(QWidget):
                 strip.mute_toggled.connect(self.worker.toggle_mute)
                 strip.rename_requested.connect(self.worker.rename_channel)
                 strip.delete_requested.connect(self.worker.remove_channel)
+                strip.eq_requested.connect(self._open_eq)
                 if not strip.is_system:
                     strip.drag_handle.installEventFilter(self)
                     self._handles[strip.drag_handle] = sn
@@ -3098,6 +3657,14 @@ class ChannelsPage(QWidget):
             self._apply_order(ordered)
         for sn in ordered:
             self.strips[sn].update_state(state.channels[sn])
+            self.strips[sn].set_eq_state(state.channels[sn].eq, state.fx_supported)
+
+    def _open_eq(self, sn: str):
+        strip = self.strips.get(sn)
+        if strip is None: return
+        dlg = EqDialog(f"Ecualizador de «{strip._current_name}»", strip._eq, self)
+        dlg.eq_changed.connect(lambda eq, sn=sn: self.channel_eq_requested.emit(sn, eq))
+        dlg.exec()
 
     @pyqtSlot(dict)
     def on_peaks_updated(self, peaks: dict):
@@ -3560,10 +4127,16 @@ class LabeledSlider(QWidget):
     """Fila «Etiqueta ━━━●━━ 80 %» que avisa al soltar (no en cada píxel)."""
     committed = pyqtSignal(int)
 
-    def __init__(self, label: str, lo: int, hi: int, step: int, unit: str):
+    def __init__(self, label: str, lo: int, hi: int, step: int, unit: str,
+                 live: bool = False, signed: bool = False, stretch: bool = True):
         super().__init__()
-        self._step, self._unit = step, unit
+        self._step, self._unit, self._signed = step, unit, signed
         self._last_user = 0.0
+        # live: también avisa mientras arrastras (como mucho cada 120 ms)
+        self._live_timer: Optional[QTimer] = None
+        if live:
+            self._live_timer = QTimer(self); self._live_timer.setSingleShot(True)
+            self._live_timer.setInterval(120); self._live_timer.timeout.connect(self._commit)
         self.setStyleSheet("background: transparent;")
         row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(12)
         lbl = QLabel(label); lbl.setObjectName("SettingHint"); lbl.setFixedWidth(70)
@@ -3573,25 +4146,36 @@ class LabeledSlider(QWidget):
         self.value_lbl = QLabel(""); self.value_lbl.setObjectName("AppVolValue")
         self.value_lbl.setFixedWidth(60)
         row.addWidget(lbl); row.addWidget(self.slider, 1); row.addWidget(self.value_lbl)
-        row.addStretch()
+        if stretch: row.addStretch()
+        else: self.slider.setFixedWidth(340)
         self.slider.valueChanged.connect(self._on_changed)
         self.slider.sliderReleased.connect(self._commit)
 
+    def _fmt(self, v: int) -> str:
+        n = v * self._step
+        return f"{n:+d} {self._unit}" if self._signed and n else f"{n} {self._unit}"
+
     def _on_changed(self, v):
         self._last_user = time.time()
-        self.value_lbl.setText(f"{v * self._step} {self._unit}")
+        self.value_lbl.setText(self._fmt(v))
         if not self.slider.isSliderDown(): self._commit()
+        elif self._live_timer is not None and not self._live_timer.isActive():
+            self._live_timer.start()
 
     def _commit(self):
         self._last_user = time.time()
         self.committed.emit(self.slider.value() * self._step)
 
-    def set_value(self, value: int):
-        if self.slider.isSliderDown() or time.time() - self._last_user < 1.5: return
-        v = value // self._step
+    def set_value(self, value, force: bool = False):
+        if not force and (self.slider.isSliderDown() or time.time() - self._last_user < 1.5):
+            return
+        v = int(round(value / self._step))
         if v != self.slider.value():
             self.slider.blockSignals(True); self.slider.setValue(v); self.slider.blockSignals(False)
-        self.value_lbl.setText(f"{v * self._step} {self._unit}")
+        self.value_lbl.setText(self._fmt(v))
+
+    def value(self) -> int:
+        return self.slider.value() * self._step
 
 
 class OutputPage(QWidget):
@@ -3817,6 +4401,178 @@ class OutputPage(QWidget):
             self.route_requested.emit(combo.property("sink"), combo.itemData(idx))
 
 # ======================================================================
+# MIC PAGE
+# ======================================================================
+class MicPage(QWidget):
+    """Micrófono: KORVEX lo pasa por un ecualizador (y, si quieres, un cambio
+    de tono) y lo ofrece como «KORVEX Mic» para Discord, OBS, etc."""
+    mic_changed = pyqtSignal(dict)
+    PRESETS = (("Plano", [0, 0, 0]), ("Voz de radio", [5, -2, 3]),
+               ("Más clara", [-3, 2, 5]), ("Más grave", [6, 0, -3]))
+
+    def __init__(self):
+        super().__init__()
+        self._muted = False
+        outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
+        l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
+        l.setAlignment(Qt.AlignmentFlag.AlignTop)
+        t = QLabel("Micrófono"); t.setObjectName("PageTitle"); l.addWidget(t)
+        s = QLabel("Tu micro con ecualizador y cambio de voz. En Discord, OBS o cualquier app "
+                   "elige «KORVEX Mic» como micrófono.")
+        s.setObjectName("SubTitle"); s.setWordWrap(True); l.addWidget(s)
+
+        # ---- Micro ----
+        card, cl = self._card("KORVEX Mic")
+        self.chk_enable = QCheckBox("Activar KORVEX Mic")
+        self.chk_enable.toggled.connect(lambda on: self.mic_changed.emit({"enabled": on}))
+        cl.addWidget(self.chk_enable)
+        self.box = QWidget(); self.box.setStyleSheet("background: transparent;")
+        bl = QVBoxLayout(self.box); bl.setContentsMargins(0, 4, 0, 0); bl.setSpacing(10)
+        self.combo = no_wheel(QComboBox()); self.combo.setFixedHeight(40)
+        self.combo.activated.connect(
+            lambda i: self.mic_changed.emit({"source": self.combo.itemData(i)}) if i >= 0 else None)
+        bl.addWidget(self.combo)
+        vrow = QHBoxLayout(); vrow.setSpacing(12)
+        self.vol = LabeledSlider("Volumen", 0, 100, 1, "%", live=True, stretch=False)
+        self.vol.committed.connect(lambda v: self.mic_changed.emit({"volume": v}))
+        self.btn_mute = QPushButton("MUTE"); self.btn_mute.setObjectName("AppMuteBtn")
+        self.btn_mute.setCheckable(True); self.btn_mute.setFixedSize(64, 28)
+        self.btn_mute.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_mute.clicked.connect(lambda c: self.mic_changed.emit({"mute": c}))
+        vrow.addWidget(self.vol); vrow.addWidget(self.btn_mute); vrow.addStretch()
+        bl.addLayout(vrow)
+        self.meter = PeakMeter(width=6, horizontal=True); self.meter.setMaximumWidth(500)
+        bl.addWidget(self.meter)
+        cl.addWidget(self.box)
+        self.lbl_status = QLabel(""); self.lbl_status.setObjectName("SettingHint")
+        self.lbl_status.setWordWrap(True); self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
+        cl.addWidget(self.lbl_status)
+        l.addWidget(card)
+
+        # ---- Ecualizador de voz ----
+        self.eq_card, el = self._card("Ecualizador de voz")
+        prow = QHBoxLayout(); prow.setSpacing(12)
+        lp = QLabel("Estilo"); lp.setObjectName("SettingHint"); lp.setFixedWidth(70)
+        self.presets = no_wheel(QComboBox()); self.presets.setFixedWidth(220)
+        for name, _eq in self.PRESETS: self.presets.addItem(name)
+        self.presets.addItem("Personalizado")
+        self.presets.activated.connect(self._on_preset)
+        prow.addWidget(lp); prow.addWidget(self.presets); prow.addStretch()
+        el.addLayout(prow)
+        self.eq = []
+        for name in EqDialog.BAND_NAMES:
+            ls = LabeledSlider(name, -EQ_MAX_DB, EQ_MAX_DB, 1, "dB", live=True, signed=True)
+            ls.committed.connect(lambda _v: self._emit_eq())
+            el.addWidget(ls); self.eq.append(ls)
+        l.addWidget(self.eq_card)
+
+        # ---- Cambio de voz ----
+        self.pitch_card, pl = self._card("Cambio de voz")
+        h = QLabel("Sube o baja el tono de tu voz (en semitonos). En 0 no se aplica nada.")
+        h.setObjectName("SettingHint"); h.setWordWrap(True); pl.addWidget(h)
+        self.pitch = LabeledSlider("Tono", -12, 12, 1, "st", live=True, signed=True)
+        self.pitch.committed.connect(lambda v: self.mic_changed.emit({"pitch": float(v)}))
+        pl.addWidget(self.pitch)
+        self.lbl_pitch = QLabel("Para cambiar el tono instala el paquete rubberband-ladspa "
+                                "(sudo apt install rubberband-ladspa).")
+        self.lbl_pitch.setObjectName("SettingHint"); self.lbl_pitch.setWordWrap(True)
+        pl.addWidget(self.lbl_pitch)
+        l.addWidget(self.pitch_card)
+
+        # ---- Oírse ----
+        self.mon_card, ml = self._card("Oírme")
+        self.chk_monitor = QCheckBox("Oírme por la salida principal")
+        self.chk_monitor.toggled.connect(lambda on: self.mic_changed.emit({"monitor": on}))
+        ml.addWidget(self.chk_monitor)
+        h = QLabel("Para comprobar cómo suenas. Con altavoces puede acoplarse (pitido): "
+                   "mejor con auriculares.")
+        h.setObjectName("SettingHint"); h.setWordWrap(True); ml.addWidget(h)
+        l.addWidget(self.mon_card)
+
+    @staticmethod
+    def _card(title: str):
+        card = QFrame(); card.setObjectName("ChannelStrip")
+        cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(10)
+        lbl = QLabel(title); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
+        return card, cl
+
+    def _emit_eq(self):
+        vals = [float(s.value()) for s in self.eq]
+        self._select_preset(vals)
+        self.mic_changed.emit({"eq": vals})
+
+    def _on_preset(self, idx):
+        if 0 <= idx < len(self.PRESETS):
+            vals = [float(g) for g in self.PRESETS[idx][1]]
+            for s, g in zip(self.eq, vals): s.set_value(g, force=True)
+            self.mic_changed.emit({"eq": vals})
+
+    def _select_preset(self, vals):
+        idx = next((i for i, (_n, eq) in enumerate(self.PRESETS)
+                    if [float(g) for g in eq] == [float(v) for v in vals]), len(self.PRESETS))
+        if idx != self.presets.currentIndex() and not self.presets.view().isVisible():
+            self.presets.setCurrentIndex(idx)
+
+    @staticmethod
+    def _set_checked(chk: QCheckBox, on: bool):
+        if chk.isChecked() != on:
+            chk.blockSignals(True); chk.setChecked(on); chk.blockSignals(False)
+
+    @pyqtSlot(object)
+    def on_state_updated(self, state):
+        m = state.mic or {}
+        enabled = bool(m.get("enabled"))
+        self._set_checked(self.chk_enable, enabled)
+        self.chk_enable.setEnabled(state.fx_supported)
+        for w in (self.box, self.eq_card, self.pitch_card, self.mon_card):
+            w.setVisible(enabled and state.fx_supported)
+        if not state.fx_supported:
+            self.lbl_status.setText("Necesita PipeWire (con pw-cli) para procesar el micro.")
+        elif enabled and not state.sources:
+            self.lbl_status.setText("⚠️  No hay ningún micrófono conectado.")
+        elif enabled and not m.get("active"):
+            self.lbl_status.setText("Preparando KORVEX Mic…")
+        elif enabled:
+            self.lbl_status.setText("✓  «KORVEX Mic» está listo: elígelo como micrófono en tus apps.")
+        else:
+            self.lbl_status.setText("")
+        if not enabled: return
+        items = [(d["description"], d["name"]) for d in state.sources]
+        if m.get("source") and m["source"] not in [n for _d, n in items]:
+            items.append((f"{m.get('desc') or m['source']} (no conectado)", m["source"]))
+        if not self.combo.view().isVisible():
+            cur = [(self.combo.itemText(i), self.combo.itemData(i)) for i in range(self.combo.count())]
+            self.combo.blockSignals(True)
+            if cur != items:
+                self.combo.clear()
+                for d, n in items: self.combo.addItem(d, n)
+            i = self.combo.findData(m.get("source", ""))
+            if i >= 0 and i != self.combo.currentIndex(): self.combo.setCurrentIndex(i)
+            self.combo.blockSignals(False)
+        self.vol.set_value(m.get("volume", 100))
+        self._muted = bool(m.get("mute"))
+        if self.btn_mute.isChecked() != self._muted:
+            self.btn_mute.setChecked(self._muted)
+        self.btn_mute.setText("MUTED" if self._muted else "MUTE")
+        eq = m.get("eq") or [0, 0, 0]
+        if not any(s.slider.isSliderDown() for s in self.eq):
+            for s, g in zip(self.eq, eq): s.set_value(g)
+            self._select_preset(eq)
+        self.pitch.set_value(m.get("pitch", 0))
+        self.pitch.setEnabled(state.pitch_supported)
+        self.lbl_pitch.setVisible(not state.pitch_supported)
+        self._set_checked(self.chk_monitor, bool(m.get("monitor")))
+
+    @pyqtSlot(dict)
+    def on_peaks_updated(self, peaks: dict):
+        if "mic" in peaks:
+            self.meter.set_level(0.0 if self._muted else peaks["mic"])
+
+# ======================================================================
 # SETTINGS PAGE
 # ======================================================================
 class SettingsPage(QWidget):
@@ -3824,6 +4580,7 @@ class SettingsPage(QWidget):
     volume_cap_changed = pyqtSignal(int)        # 0 = sin tope
     shortcuts_toggled = pyqtSignal(bool)
     check_updates_requested = pyqtSignal()
+    ducking_changed = pyqtSignal(dict)
 
     def __init__(self, tray_available: bool = False, volume_cap: int = 0,
                  shortcuts_available: bool = False):
@@ -3858,6 +4615,7 @@ class SettingsPage(QWidget):
         l.addWidget(card)
         l.addWidget(self._build_tray_card())
         l.addWidget(self._build_safety_card())
+        l.addWidget(self._build_ducking_card())
         l.addWidget(self._build_shortcuts_card())
         l.addWidget(self._build_updates_card())
         l.addWidget(self._build_about_card())
@@ -3910,6 +4668,98 @@ class SettingsPage(QWidget):
         if cap != self._volume_cap:
             self._volume_cap = cap
             self.volume_cap_changed.emit(cap)
+
+    # ---------------- Ducking ----------------
+    def _build_ducking_card(self) -> QFrame:
+        card, cl, _ = self._card(
+            "Ducking (bajar el resto cuando hablan)",
+            "Mientras suena un canal (p. ej. Discord), baja los que elijas (p. ej. Música y "
+            "Juego) y los vuelve a subir poco a poco cuando deja de sonar.")
+        self._duck_channels: Dict[str, str] = {}
+        self._duck_cfg: dict = {}
+        self.chk_duck = QCheckBox("Activar ducking")
+        self.chk_duck.toggled.connect(lambda on: self._emit_duck(enabled=on))
+        cl.addWidget(self.chk_duck)
+        self.duck_box = QWidget(); self.duck_box.setStyleSheet("background: transparent;")
+        dl = QVBoxLayout(self.duck_box); dl.setContentsMargins(0, 4, 0, 0); dl.setSpacing(10)
+        row = QHBoxLayout(); row.setSpacing(12)
+        lt = QLabel("Cuando suene"); lt.setObjectName("SettingHint")
+        self.duck_trigger = no_wheel(QComboBox()); self.duck_trigger.setFixedWidth(220)
+        self.duck_trigger.activated.connect(
+            lambda i: self._emit_duck(trigger=self.duck_trigger.itemData(i)) if i >= 0 else None)
+        row.addWidget(lt); row.addWidget(self.duck_trigger); row.addStretch()
+        dl.addLayout(row)
+        lb = QLabel("bajar estos canales:"); lb.setObjectName("SettingHint"); dl.addWidget(lb)
+        self.duck_targets_box = QHBoxLayout(); self.duck_targets_box.setSpacing(16)
+        self.duck_targets_box.addStretch()
+        dl.addLayout(self.duck_targets_box)
+        self._duck_checks: Dict[str, QCheckBox] = {}
+        self.duck_level = LabeledSlider("hasta el", 0, 90, 5, "%")
+        self.duck_level.committed.connect(lambda v: self._emit_duck(level=v))
+        dl.addWidget(self.duck_level)
+        cl.addWidget(self.duck_box)
+        self.duck_box.setVisible(False)
+        return card
+
+    def _emit_duck(self, **changes):
+        if "enabled" in changes and changes["enabled"]:
+            cfg = self._duck_cfg
+            # Primera vez: Discord (si existe) baja todo lo demás menos System
+            if not cfg.get("trigger"):
+                trig = next((sn for sn, n in self._duck_channels.items()
+                             if "discord" in n.lower()), "")
+                trig = trig or next((sn for sn in self._duck_channels
+                                     if not sn.endswith("_system")), "")
+                changes["trigger"] = trig
+            if not cfg.get("targets"):
+                trig = changes.get("trigger") or cfg.get("trigger", "")
+                changes["targets"] = [sn for sn in self._duck_channels
+                                      if sn != trig and not sn.endswith("_system")]
+        if "trigger" in changes:
+            targets = [t for t in (changes.get("targets") or self._duck_cfg.get("targets") or [])
+                       if t != changes["trigger"]]
+            changes["targets"] = targets
+        self.duck_box.setVisible(self.chk_duck.isChecked())
+        self.ducking_changed.emit(changes)
+
+    def _on_duck_target(self, sn: str, on: bool):
+        targets = [t for t in self._duck_cfg.get("targets", []) if t != sn]
+        if on: targets.append(sn)
+        self._duck_cfg["targets"] = targets
+        self._emit_duck(targets=targets)
+
+    @pyqtSlot(object)
+    def on_state_updated(self, state):
+        chans = {sn: state.channels[sn].name for sn in state.channel_order if sn in state.channels}
+        d = state.ducking or {}
+        self._duck_cfg = dict(d)
+        if self.chk_duck.isChecked() != bool(d.get("enabled")):
+            self.chk_duck.blockSignals(True); self.chk_duck.setChecked(bool(d.get("enabled")))
+            self.chk_duck.blockSignals(False)
+        self.duck_box.setVisible(bool(d.get("enabled")))
+        if chans != self._duck_channels:
+            self._duck_channels = chans
+            self.duck_trigger.blockSignals(True); self.duck_trigger.clear()
+            for sn, name in chans.items(): self.duck_trigger.addItem(name, sn)
+            self.duck_trigger.blockSignals(False)
+            for chk in self._duck_checks.values(): chk.setParent(None); chk.deleteLater()
+            self._duck_checks.clear()
+            for sn, name in chans.items():
+                chk = QCheckBox(name)
+                chk.toggled.connect(lambda on, sn=sn: self._on_duck_target(sn, on))
+                self.duck_targets_box.insertWidget(self.duck_targets_box.count() - 1, chk)
+                self._duck_checks[sn] = chk
+        if not self.duck_trigger.view().isVisible():
+            i = self.duck_trigger.findData(d.get("trigger", ""))
+            if i >= 0 and i != self.duck_trigger.currentIndex():
+                self.duck_trigger.blockSignals(True); self.duck_trigger.setCurrentIndex(i)
+                self.duck_trigger.blockSignals(False)
+        for sn, chk in self._duck_checks.items():
+            chk.setVisible(sn != d.get("trigger"))
+            on = sn in (d.get("targets") or [])
+            if chk.isChecked() != on:
+                chk.blockSignals(True); chk.setChecked(on); chk.blockSignals(False)
+        self.duck_level.set_value(d.get("level", 30))
 
     # ---------------- Atajos de teclado ----------------
     def _build_shortcuts_card(self) -> QFrame:
@@ -4157,8 +5007,8 @@ class MainWindow(QMainWindow):
         ml = QHBoxLayout(central); ml.setContentsMargins(0, 0, 0, 0); ml.setSpacing(0)
         self.sidebar = QListWidget(); self.sidebar.setObjectName("SideBar")
         # (el ancho lo fija el contenedor SideBarWrap)
-        for label in ("🎚️  Mezclador", "🎛️  Aplicaciones", "🎧  Salida Maestra",
-                      "⚙️  Ajustes"):
+        for label in ("🎚️  Mezclador", "🎛️  Aplicaciones", "🎙️  Micrófono",
+                      "🎧  Salida Maestra", "⚙️  Ajustes"):
             self.sidebar.addItem(QListWidgetItem(label))
         self.sidebar.setCurrentRow(0)
         # Barra lateral + aviso de actualización (abajo, solo si hay versión nueva)
@@ -4194,8 +5044,12 @@ class MainWindow(QMainWindow):
         self.settings_page.volume_cap_changed.connect(self.worker.set_volume_cap)
         self.settings_page.shortcuts_toggled.connect(self._on_shortcuts_toggled)
         self.settings_page.check_updates_requested.connect(self.updater.check)
+        self.settings_page.ducking_changed.connect(self.worker.set_ducking)
+        self.mic_page = MicPage()
+        self.mic_page.mic_changed.connect(self.worker.set_mic)
         self.stack.addWidget(self.channels_page)
         self.stack.addWidget(self.apps_page)
+        self.stack.addWidget(self.mic_page)
         self.stack.addWidget(self.output_page)
         self.stack.addWidget(self.settings_page)
         ml.addWidget(self.stack)
@@ -4205,6 +5059,9 @@ class MainWindow(QMainWindow):
         self.worker.state_updated.connect(self.channels_page.on_state_updated)
         self.worker.state_updated.connect(self.apps_page.on_state_updated)
         self.worker.state_updated.connect(self.output_page.on_state_updated)
+        self.worker.state_updated.connect(self.mic_page.on_state_updated)
+        self.worker.state_updated.connect(self.settings_page.on_state_updated)
+        self.worker.peaks_updated.connect(self.mic_page.on_peaks_updated)
         self.worker.state_updated.connect(self._sync_shortcuts)
         self.channel_action_requested.connect(self.worker.channel_action)
         self.worker.peaks_updated.connect(self.channels_page.on_peaks_updated)
@@ -4219,6 +5076,7 @@ class MainWindow(QMainWindow):
         self._meter_mode = "channels"
         self.channels_page.add_channel_requested.connect(self.worker.add_channel)
         self.channels_page.reorder_requested.connect(self.worker.reorder_channels)
+        self.channels_page.channel_eq_requested.connect(self.worker.set_channel_eq)
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
         self.output_page.second_output_requested.connect(self.worker.set_second_output)
         self.output_page.second_volume_requested.connect(self.worker.set_second_volume)
@@ -4328,6 +5186,7 @@ class MainWindow(QMainWindow):
             page = self.stack.currentWidget()
             if page is self.channels_page: mode = "channels"
             elif page is self.apps_page: mode = "apps"
+            elif page is self.mic_page: mode = "mic"
         if mode != self._meter_mode:
             self._meter_mode = mode
             self.meter_mode_changed.emit(mode)

@@ -124,6 +124,8 @@ Depends: python3 (>= 3.10),
          python3-pyqt6,
          python3-pulsectl,
          pulseaudio-utils
+Recommends: pipewire-bin,
+            rubberband-ladspa
 Conflicts: korvex-streamdeck
 Replaces: korvex-streamdeck
 Suggests: wireplumber
@@ -145,6 +147,8 @@ Description: Virtual audio mixer for streaming on Linux
   - Real-time peak meters
   - Optional safety volume limit
   - Dual output with per-channel routing, volume and delay
+  - Per-channel equalizer and automatic ducking
+  - Virtual microphone with voice equalizer and pitch shifting
   - Global keyboard shortcuts (KDE) and one-click updates
   - Autostart at login
   - Modern Qt6-based UI

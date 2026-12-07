@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.4.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.5.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -31,6 +31,7 @@ sin tocar la configuración de audio de tu sistema.
 - **Fader y mute independientes** por canal
 - **Volumen, mute y vúmetro por app**, además del de su canal
 - **Vúmetros en tiempo real** leídos del propio canal
+- **Ecualizador por canal** (graves, medios, agudos) y **ducking**: baja la música cuando hablan en Discord
 - **Renombrar, borrar y reordenar** canales (arrastrando)
 
 </td>
@@ -48,6 +49,15 @@ sin tocar la configuración de audio de tu sistema.
 <tr>
 <td width="50%" valign="top">
 
+### 🎙️ Micrófono
+- **KORVEX Mic**: tu micro como micrófono virtual para Discord, OBS…
+- **Ecualizador de voz** con estilos (voz de radio, más clara, más grave)
+- **Cambio de voz**: sube o baja el tono (con `rubberband-ladspa`)
+- **Oírte** por tus auriculares para comprobar cómo suenas
+
+</td>
+<td width="50%" valign="top">
+
 ### 🛡️ Fiable
 - **Reconexión automática** si PipeWire/PulseAudio se reinicia
 - **Deja el sistema como estaba** al cerrar, sin saltos de volumen
@@ -56,6 +66,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Volumen máximo de seguridad** opcional: ningún canal pasa del tope que elijas
 
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 
 ### 🎨 Cómoda
@@ -79,7 +91,7 @@ sin tocar la configuración de audio de tu sistema.
 Descarga el `.deb` desde [**Releases**](../../releases/latest) e instálalo:
 
 ```bash
-sudo apt install ./korvex-audio-console_1.4.0_all.deb
+sudo apt install ./korvex-audio-console_1.5.0_all.deb
 ```
 
 Listo: aparece en el menú de aplicaciones con su icono y `apt` instala todas las dependencias.
@@ -114,7 +126,7 @@ Necesitas además `pactl` y `parec` (paquete `pulseaudio-utils` o `libpulse` seg
 git clone https://github.com/mikicolmena/KORVEX-Audio-Console.git
 cd KORVEX-Audio-Console
 ./build_deb.sh
-sudo apt install ./korvex-audio-console_1.4.0_all.deb
+sudo apt install ./korvex-audio-console_1.5.0_all.deb
 ```
 
 </details>
@@ -207,6 +219,12 @@ Para capturarlo todo junto, usa <code>Monitor of KORVEX Master Mix</code>. (El �
 <summary><b>Si cierro la ventana, ¿se corta el audio?</b></summary>
 <br>
 El mezclador solo funciona mientras KORVEX está abierto: al cerrarlo, las apps vuelven a tu salida normal (con el mismo volumen que tenían). Si prefieres que siga funcionando sin ventana, activa en <b>⚙️ Ajustes → Segundo plano</b> la opción de seguir en la bandeja del sistema.
+</details>
+
+<details>
+<summary><b>¿Cómo uso KORVEX Mic en Discord u OBS?</b></summary>
+<br>
+Actívalo en <b>🎙️ Micrófono</b> y elige tu micro real. Después, en Discord (Ajustes → Voz y vídeo → Dispositivo de entrada) o en OBS (Captura de entrada de audio) elige <b>KORVEX Mic</b>. El ecualizador y el cambio de voz se aplican al momento. Para cambiar el tono hace falta el paquete <code>rubberband-ladspa</code> (el .deb lo instala solo).
 </details>
 
 <details>
