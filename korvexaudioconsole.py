@@ -88,7 +88,8 @@ QScrollBar::handle:vertical:hover {{ background: {TEXT_MUTED}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
 QScrollBar::handle:horizontal {{ background: {BORDER_HOVER}; border-radius: 5px; min-width: 40px; }}
-QListWidget#SideBar {{ background-color: {APP_BG}; border: none; border-right: 1px solid {BORDER}; outline: none; }}
+QWidget#SideBarWrap {{ background-color: {APP_BG}; border-right: 1px solid {BORDER}; }}
+QListWidget#SideBar {{ background-color: {APP_BG}; border: none; outline: none; }}
 QListWidget#SideBar::item {{ padding: 12px 20px; margin: 4px 12px; border-radius: 8px; color: {TEXT_MUTED}; font-weight: 600; font-size: 11pt; background-color: transparent; }}
 QListWidget#SideBar::item:hover {{ background-color: {PANEL_BG}; color: {TEXT_MAIN}; }}
 QListWidget#SideBar::item:selected {{ background-color: {ACCENT_DIM}; color: {ACCENT}; }}
@@ -102,6 +103,21 @@ QSlider#Fader::add-page:vertical {{ margin: 0 8px; background-color: {ACCENT}; b
 QSlider#Fader::handle:vertical {{ height: 14px; width: 24px; margin: 0 -9px; border-radius: 7px; background-color: #FFFFFF; border: 2px solid {ACCENT}; }}
 QSlider#Fader::handle:vertical:hover {{ background-color: {TEXT_MAIN}; }}
 QSlider#Fader::handle:vertical:pressed {{ background-color: {ACCENT_HOVER}; }}
+QSlider#AppFader {{ background: transparent; min-height: 18px; }}
+QSlider#AppFader::groove:horizontal {{ border: none; height: 6px; background: rgba(0, 0, 0, 0.55); border-radius: 3px; }}
+QSlider#AppFader::sub-page:horizontal {{ background: {ACCENT}; border-radius: 3px; }}
+QSlider#AppFader::add-page:horizontal {{ background: rgba(0, 0, 0, 0.55); border-radius: 3px; }}
+QSlider#AppFader::handle:horizontal {{ width: 10px; height: 10px; margin: -4px 0; border-radius: 7px; background: #FFFFFF; border: 2px solid {ACCENT}; }}
+QSlider#AppFader::handle:horizontal:pressed {{ background: {ACCENT_HOVER}; }}
+QSlider#AppFader::sub-page:horizontal:disabled {{ background: {BORDER_HOVER}; }}
+QSlider#AppFader::handle:horizontal:disabled {{ border-color: {BORDER_HOVER}; }}
+QLabel#AppVolValue {{ color: {TEXT_MUTED}; font-size: 9.5pt; font-weight: 600; }}
+QPushButton#AppMuteBtn {{ background-color: {PANEL_BG}; border: 1px solid {BORDER}; font-size: 8.5pt; padding: 0; border-radius: 7px; color: {TEXT_MAIN}; }}
+QPushButton#AppMuteBtn:hover {{ background-color: {PANEL_LIGHT}; border-color: {BORDER_HOVER}; }}
+QPushButton#AppMuteBtn:checked {{ background-color: {DANGER_DIM}; border-color: {DANGER}; color: {DANGER}; }}
+QFrame#ChannelStrip[dragging="true"] {{ border: 1px solid {ACCENT}; background-color: {PANEL_LIGHT}; }}
+QLabel#DragGrip {{ color: {BORDER_HOVER}; font-size: 9pt; }}
+QLabel#UpdateBanner {{ color: {ACCENT}; font-size: 9.5pt; font-weight: 600; }}
 
 QPushButton {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 8px; padding: 8px 16px; color: {TEXT_MAIN}; font-weight: 600; }}
 QPushButton:hover {{ background-color: {BORDER_HOVER}; }}
@@ -201,25 +217,27 @@ def _get_app_icon() -> QIcon:
     return QIcon()
 
 class _WheelGuard(QObject):
-    """Evita que la rueda del ratón cambie un desplegable al pasar por encima
-    (p. ej. al hacer scroll en la tabla de apps se movían apps de canal, y en
-    Salida Maestra se cambiaba el dispositivo sin querer). El evento se pasa al
-    contenedor para que el scroll siga funcionando."""
+    """Evita que la rueda del ratón cambie un desplegable (o una barra de
+    volumen de la tabla de apps) al pasar por encima: al hacer scroll en la
+    tabla se movían apps de canal, y en Salida Maestra se cambiaba el
+    dispositivo sin querer. El evento se pasa al contenedor para que el
+    scroll siga funcionando."""
     def eventFilter(self, obj, event):
-        if event.type() == event.Type.Wheel and isinstance(obj, QComboBox) \
-                and not obj.view().isVisible():
+        if event.type() == event.Type.Wheel and (
+                (isinstance(obj, QComboBox) and not obj.view().isVisible())
+                or isinstance(obj, QSlider)):
             event.ignore()
             return True
         return False
 
 _wheel_guard: Optional[_WheelGuard] = None
 
-def no_wheel(combo: QComboBox) -> QComboBox:
+def no_wheel(widget):
     global _wheel_guard
     if _wheel_guard is None: _wheel_guard = _WheelGuard()
-    combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    combo.installEventFilter(_wheel_guard)
-    return combo
+    widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    widget.installEventFilter(_wheel_guard)
+    return widget
 
 # ======================================================================
 # AUTOSTART
@@ -232,7 +250,9 @@ def is_autostart_enabled() -> bool:
 
 # Preferencias de la interfaz (hilo principal). Van aparte de config.json, que
 # es del hilo de audio, para que nunca escriban los dos el mismo archivo.
-UI_DEFAULTS = {"tray_on_close": False, "start_minimized": False}
+UI_DEFAULTS = {"tray_on_close": False, "start_minimized": False,
+               "shortcuts_enabled": False,       # atajos globales (desactivados de serie)
+               "check_updates": True, "last_update_check": 0.0}
 
 def _ui_prefs_path() -> str:
     return os.path.expanduser("~/.config/korvex-audio-console/ui.json")
@@ -243,7 +263,10 @@ def load_ui_prefs() -> dict:
         with open(_ui_prefs_path(), encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
-            prefs.update({k: bool(data[k]) for k in UI_DEFAULTS if k in data})
+            for k, default in UI_DEFAULTS.items():
+                if k not in data: continue
+                try: prefs[k] = type(default)(data[k])   # bool/float según el valor por defecto
+                except (TypeError, ValueError): pass
     except (OSError, ValueError):
         pass
     return prefs
@@ -288,6 +311,275 @@ StartupNotify=false
     except Exception as e:
         log("ERROR", f"enable_autostart: {e}")
         return False
+
+# ======================================================================
+# ATAJOS DE TECLADO GLOBALES (KDE)
+# ======================================================================
+class GlobalShortcuts(QObject):
+    """Atajos globales a través de kglobalaccel, el servicio de atajos de KDE
+    (funciona también en Wayland). Las acciones se registran SIN teclas: cada
+    uno elige las suyas en Preferencias del sistema → Atajos → KORVEX Audio
+    Console, que además avisa si chocan con otro atajo."""
+    triggered = pyqtSignal(str)          # id de la acción ("mute:korvex_ch_gaming"…)
+
+    SERVICE = "org.kde.kglobalaccel"
+    COMPONENT = "korvex-audio-console"
+    # Flags de KGlobalAccel::setShortcut
+    SET_PRESENT, IS_DEFAULT = 2, 8
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._actions: Dict[str, str] = {}
+        self._path = ""
+        try:
+            from PyQt6 import QtDBus
+            self._dbus = QtDBus
+            self._bus = QtDBus.QDBusConnection.sessionBus()
+        except Exception as e:
+            log("SHORTCUTS", f"QtDBus no disponible: {e}")
+            self._dbus = None; self._bus = None
+
+    def available(self) -> bool:
+        try:
+            return bool(self._bus is not None and self._bus.isConnected() and
+                        self._bus.interface().isServiceRegistered(self.SERVICE).value())
+        except Exception:
+            return False
+
+    def _call(self, method: str, *args):
+        msg = self._dbus.QDBusMessage.createMethodCall(
+            self.SERVICE, "/kglobalaccel", "org.kde.KGlobalAccel", method)
+        msg.setArguments(list(args))
+        reply = self._bus.call(msg, self._dbus.QDBus.CallMode.Block, 2000)
+        if reply.type() == self._dbus.QDBusMessage.MessageType.ErrorMessage:
+            raise RuntimeError(reply.errorMessage())
+        return reply.arguments()
+
+    # Una lista de Python viajaría como "av"; kglobalaccel exige "as" / "ai"
+    def _int_array(self):
+        from PyQt6.QtCore import QMetaType
+        a = self._dbus.QDBusArgument()
+        a.beginArray(QMetaType.Type.Int.value); a.endArray()   # sin teclas por defecto
+        return a
+
+    @staticmethod
+    def _uint(n: int):
+        from PyQt6.QtCore import QVariant, QMetaType
+        v = QVariant(n); v.convert(QMetaType(QMetaType.Type.UInt.value))
+        return v
+
+    def _ids(self, aid: str, friendly: str):
+        from PyQt6.QtCore import QMetaType
+        a = self._dbus.QDBusArgument()
+        a.beginArray(QMetaType.Type.QString.value)
+        for x in (self.COMPONENT, aid, APP_NAME, friendly):
+            a.add(x, QMetaType.Type.QString.value)
+        a.endArray()
+        return a
+
+    def sync(self, actions: Dict[str, str]):
+        """Deja registradas exactamente estas acciones (id -> nombre visible)."""
+        if not self.available(): return False
+        try:
+            for aid, friendly in actions.items():
+                if self._actions.get(aid) == friendly: continue
+                ids = self._ids(aid, friendly)
+                self._call("doRegister", ids)
+                # Sin tecla por defecto; con SET_PRESENT se cargan (y activan) las
+                # que el usuario haya elegido en Preferencias del sistema.
+                self._call("setShortcut", ids, self._int_array(), self._uint(self.IS_DEFAULT))
+                self._call("setShortcut", ids, self._int_array(), self._uint(self.SET_PRESENT))
+                self._actions[aid] = friendly
+            for aid in [a for a in self._actions if a not in actions]:
+                # Canal borrado: su atajo desaparece también de Preferencias
+                self._call("unregister", self.COMPONENT, aid)
+                self._actions.pop(aid, None)
+            if not self._path:
+                res = self._call("getComponent", self.COMPONENT)
+                p = res[0] if res else ""
+                self._path = p.path() if hasattr(p, "path") else str(p or "")
+                if self._path:
+                    self._bus.connect(self.SERVICE, self._path, "org.kde.kglobalaccel.Component",
+                                      "globalShortcutPressed", self._on_pressed)
+            return True
+        except Exception as e:
+            log_once("SHORTCUTS", f"kglobalaccel: {e}")
+            return False
+
+    def deactivate(self):
+        """Suelta las teclas (al desactivar los atajos o al salir); lo que
+        el usuario eligió se queda guardado en KDE para la próxima vez."""
+        if not self._actions or not self.available():
+            self._actions.clear(); return
+        try:
+            for aid, friendly in self._actions.items():
+                self._call("setInactive", self._ids(aid, friendly))
+            if self._path:
+                self._bus.disconnect(self.SERVICE, self._path, "org.kde.kglobalaccel.Component",
+                                     "globalShortcutPressed", self._on_pressed)
+        except Exception as e:
+            log_once("SHORTCUTS", f"setInactive: {e}")
+        self._actions.clear(); self._path = ""
+
+    @pyqtSlot(str, str, "qlonglong")
+    def _on_pressed(self, component, action, _timestamp):
+        if component == self.COMPONENT and action in self._actions:
+            self.triggered.emit(action)
+
+    @staticmethod
+    def open_settings():
+        """Abre la página de atajos de KDE (Plasma 6 y 5)."""
+        for cmd in (["systemsettings", "kcm_keys"], ["kcmshell6", "kcm_keys"],
+                    ["kcmshell5", "kcm_keys"]):
+            if shutil.which(cmd[0]):
+                try:
+                    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+                    return True
+                except OSError:
+                    continue
+        return False
+
+# ======================================================================
+# ACTUALIZACIONES (GitHub Releases)
+# ======================================================================
+def version_tuple(v: str) -> tuple:
+    nums = re.findall(r"\d+", (v or "").split("-")[0])
+    return tuple(int(n) for n in nums[:4]) or (0,)
+
+def is_installed_package() -> bool:
+    """True si corre desde el .deb instalado (solo entonces se puede
+    actualizar desde la app; desde el código fuente se abre la web)."""
+    return os.path.abspath(sys.argv[0]).startswith("/usr/lib/korvex-audio-console/") \
+        and os.path.isfile("/usr/bin/korvex-audio-console")
+
+class UpdateChecker(QObject):
+    """Consulta la última release en GitHub y descarga/instala su .deb.
+    Todo asíncrono (QNetworkAccessManager / QProcess): la interfaz no se
+    bloquea y el audio sigue funcionando mientras tanto."""
+    checked = pyqtSignal(dict)        # {} = al día; {"error": …}; o datos de la versión nueva
+    progress = pyqtSignal(str)        # texto de estado durante la descarga/instalación
+    install_finished = pyqtSignal(bool, str)
+
+    API_URL = "https://api.github.com/repos/mikicolmena/KORVEX-Audio-Console/releases/latest"
+    PKG = "korvex-audio-console"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PyQt6.QtNetwork import QNetworkAccessManager
+        self._nam = QNetworkAccessManager(self)
+        self._reply = None
+        self._proc = None
+        self.latest: dict = {}
+
+    def _request(self, url: str):
+        from PyQt6.QtNetwork import QNetworkRequest
+        req = QNetworkRequest(QUrl(url))
+        req.setRawHeader(b"User-Agent", f"KORVEX-Audio-Console/{APP_VERSION}".encode())
+        req.setRawHeader(b"Accept", b"application/vnd.github+json")
+        req.setTransferTimeout(20000)
+        return req
+
+    def check(self):
+        if self._reply is not None: return
+        self._reply = self._nam.get(self._request(self.API_URL))
+        self._reply.finished.connect(self._on_checked)
+
+    def _on_checked(self):
+        reply, self._reply = self._reply, None
+        reply.deleteLater()
+        from PyQt6.QtNetwork import QNetworkReply
+        if reply.error() != QNetworkReply.NetworkError.NoError:
+            self.checked.emit({"error": reply.errorString()}); return
+        try:
+            data = json.loads(bytes(reply.readAll()).decode("utf-8"))
+            tag = str(data.get("tag_name", ""))
+            deb = next((a for a in data.get("assets", [])
+                        if str(a.get("name", "")).endswith("_all.deb")
+                        and str(a.get("name", "")).startswith(self.PKG + "_")), None)
+            info = {"version": tag.lstrip("vV"), "page": data.get("html_url", APP_REPO_URL),
+                    "notes": str(data.get("body") or ""), "title": str(data.get("name") or tag)}
+            if deb:
+                info["deb_url"] = deb.get("browser_download_url", "")
+                info["deb_name"] = deb.get("name", "")
+                dg = str(deb.get("digest") or "")
+                info["sha256"] = dg.split(":", 1)[1].lower() if dg.startswith("sha256:") else ""
+            if version_tuple(info["version"]) > version_tuple(APP_VERSION):
+                self.latest = info
+                self.checked.emit(info)
+            else:
+                self.latest = {}
+                self.checked.emit({})
+        except Exception as e:
+            self.checked.emit({"error": f"respuesta no válida: {e}"})
+
+    # ---------------- Descarga + instalación ----------------
+    def install(self):
+        info = self.latest
+        if not info.get("deb_url"):
+            self.install_finished.emit(False, "Esta versión no tiene paquete .deb"); return
+        if not re.fullmatch(r"[\w.+-]+\.deb", info.get("deb_name", "")):
+            self.install_finished.emit(False, "Nombre de paquete no válido"); return
+        self.progress.emit("Descargando…")
+        self._reply = self._nam.get(self._request(info["deb_url"]))
+        self._reply.downloadProgress.connect(self._on_dl_progress)
+        self._reply.finished.connect(self._on_downloaded)
+
+    def _on_dl_progress(self, got, total):
+        if total > 0: self.progress.emit(f"Descargando… {int(got * 100 / total)} %")
+
+    def _on_downloaded(self):
+        reply, self._reply = self._reply, None
+        reply.deleteLater()
+        from PyQt6.QtNetwork import QNetworkReply
+        if reply.error() != QNetworkReply.NetworkError.NoError:
+            self.install_finished.emit(False, f"No se pudo descargar: {reply.errorString()}"); return
+        data = bytes(reply.readAll())
+        info = self.latest
+        import hashlib
+        digest = hashlib.sha256(data).hexdigest()
+        if info.get("sha256") and digest != info["sha256"]:
+            self.install_finished.emit(False, "El archivo descargado no coincide con el "
+                                              "publicado (suma SHA-256). No se instala."); return
+        folder = os.path.expanduser("~/.cache/korvex-audio-console/updates")
+        path = os.path.join(folder, info["deb_name"])
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with open(path, "wb") as f: f.write(data)
+        except OSError as e:
+            self.install_finished.emit(False, f"No se pudo guardar: {e}"); return
+        # Que sea de verdad nuestro paquete y la versión anunciada
+        try:
+            out = subprocess.run(["dpkg-deb", "-f", path, "Package", "Version"],
+                                 capture_output=True, text=True, timeout=10).stdout
+            fields = dict(l.split(": ", 1) for l in out.splitlines() if ": " in l)
+        except Exception:
+            fields = {}
+        if fields.get("Package") != self.PKG or fields.get("Version") != info["version"]:
+            self.install_finished.emit(False, "El paquete descargado no es válido."); return
+        self._install_deb(path)
+
+    def _install_deb(self, path: str):
+        from PyQt6.QtCore import QProcess
+        if not shutil.which("pkexec"):
+            self.install_finished.emit(False, "Falta pkexec (polkit) para pedir permisos."); return
+        self.progress.emit("Instalando… (introduce tu contraseña)")
+        self._proc = QProcess(self)
+        self._proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self._proc.finished.connect(self._on_installed)
+        # apt resuelve las dependencias nuevas (p. ej. plugins de audio)
+        self._proc.start("pkexec", ["apt-get", "install", "-y", path])
+
+    def _on_installed(self, code, _status):
+        out = bytes(self._proc.readAll()).decode(errors="replace") if self._proc else ""
+        self._proc = None
+        if code == 0:
+            self.install_finished.emit(True, "Actualización instalada")
+        elif code in (126, 127):
+            self.install_finished.emit(False, "Instalación cancelada (no se dio permiso).")
+        else:
+            last = "\n".join(out.strip().splitlines()[-4:])
+            self.install_finished.emit(False, f"apt terminó con error {code}.\n{last}")
 
 # ======================================================================
 # MIGRACIÓN DESDE "KORVEX Stream Deck" (nombre anterior de la app)
@@ -343,6 +635,8 @@ class ProcessInfo:
 @dataclass
 class AppState:
     channels: Dict[str, ChannelInfo] = field(default_factory=dict)
+    channel_order: List[str] = field(default_factory=list)   # orden elegido (System primero)
+    volume_cap: int = 0                  # tope de volumen de seguridad (0 = sin tope)
     processes: List[ProcessInfo] = field(default_factory=list)
     physical_sinks: List[Dict[str, str]] = field(default_factory=list)
     current_output_sink: str = ""        # salida que suena AHORA
@@ -645,10 +939,16 @@ class PeakReader(threading.Thread):
     RELEASE_TAU = 0.10
     GAIN = 1.8
 
-    def __init__(self, sink_name: str, cache: dict, lock: threading.Lock):
+    def __init__(self, sink_name: str, cache: dict, lock: threading.Lock,
+                 stream_index: Optional[int] = None):
+        """Lee el nivel del monitor de un canal (sink_name = korvex_ch_*) o,
+        con stream_index, el de un flujo concreto de una app (sink_name es
+        entonces la clave "app:…" con la que se publica el nivel)."""
         super().__init__(daemon=True, name=f"PeakReader-{sink_name}")
         self.sink_name = sink_name
-        self.monitor_name = f"{sink_name}.monitor"
+        self.stream_index = stream_index
+        self.source_arg = (f"--monitor-stream={stream_index}" if stream_index is not None
+                           else f"--device={sink_name}.monitor")
         self.cache = cache
         self.lock = lock
         self._stop_flag = threading.Event()
@@ -666,7 +966,7 @@ class PeakReader(threading.Thread):
         try:
             self._proc = subprocess.Popen(
                 ["parec",
-                 f"--device={self.monitor_name}",
+                 self.source_arg,
                  "--format=s16le",
                  f"--rate={self.SAMPLE_RATE}",
                  f"--channels={self.CHANNELS}",
@@ -730,10 +1030,15 @@ class PeakReader(threading.Thread):
 # PEAK METER
 # ======================================================================
 class PeakMeter(QWidget):
-    def __init__(self, parent=None, width=6):
+    def __init__(self, parent=None, width=6, horizontal=False):
         super().__init__(parent)
-        self.setFixedWidth(width)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self._horizontal = horizontal
+        if horizontal:
+            self.setFixedHeight(width)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        else:
+            self.setFixedWidth(width)
+            self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._level = 0.0
 
@@ -746,6 +1051,15 @@ class PeakMeter(QWidget):
     def paintEvent(self, event):
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = self.rect(); p.fillRect(r, QColor(0, 0, 0, 120))
+        if self._horizontal:
+            w = int(r.width() * self._level)
+            if w > 0:
+                g = QLinearGradient(r.left(), 0, r.right(), 0)
+                g.setColorAt(0.0, QColor(SUCCESS)); g.setColorAt(0.7, QColor("#F5C451"))
+                g.setColorAt(1.0, QColor(DANGER))
+                p.setBrush(QBrush(g)); p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(0, 0, w, r.height(), 2, 2)
+            return
         h = int(r.height() * self._level)
         if h > 0:
             g = QLinearGradient(0, r.bottom(), 0, r.top())
@@ -794,7 +1108,8 @@ class AudioWorker(QObject):
         self._graph_ready_at = 0.0
         self._lb_extra = ""   # argumentos extra de module-loopback (ver _detect_server)
         self._output_retry_at = 0.0
-        self._meters_enabled = True
+        self._meter_mode = "channels"   # qué vúmetros se leen (ver set_meter_mode)
+        self._last_peaks: dict = {}
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
@@ -818,35 +1133,71 @@ class AudioWorker(QObject):
         self._lb_extra = "" if is_pw else " latency_msec=30"
         log("INIT", f"Servidor de audio: {name or '?'}")
 
-    @pyqtSlot(bool)
-    def set_meters_enabled(self, enabled: bool):
-        """Con la ventana oculta o minimizada no hace falta leer los vúmetros
-        (un parec por canal, 50 lecturas/s): se pausan para ahorrar CPU."""
-        if enabled == self._meters_enabled: return
-        self._meters_enabled = enabled
-        if enabled:
-            if self._running and not self._reconnecting:
-                if self._peak_timer: self._peak_timer.start()
+    @property
+    def _meters_enabled(self) -> bool:
+        return self._meter_mode != "off"
+
+    @pyqtSlot(str)
+    def set_meter_mode(self, mode: str):
+        """Qué vúmetros se leen: "channels" (Mezclador), "apps" (Aplicaciones)
+        u "off" (ventana oculta/minimizada u otra pestaña). Cada vúmetro es un
+        parec con 50 lecturas/s: solo se leen los que se están viendo."""
+        if mode not in ("channels", "apps", "off") or mode == self._meter_mode: return
+        old, self._meter_mode = self._meter_mode, mode
+        # Lo que deja de verse: se para y se pone a 0 (que al volver no se vea
+        # el último nivel congelado)
+        zero = {}
+        for key in list(self._peak_readers):
+            is_app = key.startswith("app:")
+            if mode == "off" or (mode == "channels") == is_app:
+                self._stop_peak_reader(key); zero[key] = 0.0
+        if old == "channels" or mode == "off":
+            zero.update({sn: 0.0 for sn in self._channel_volumes})
+        self._last_peaks = {}
+        if zero: self.peaks_updated.emit(zero)
+        if mode == "off":
+            if self._peak_timer: self._peak_timer.stop()
+            return
+        if self._running and not self._reconnecting:
+            if self._peak_timer: self._peak_timer.start()
+            if mode == "channels":
                 for sn in list(self._channel_volumes):
                     if self._sink_exists(sn): self._start_peak_reader(sn)
-        else:
-            if self._peak_timer: self._peak_timer.stop()
-            self._stop_all_peak_readers()
-            # que al volver a mostrar la ventana no se vea el último nivel congelado
-            self.peaks_updated.emit({sn: 0.0 for sn in self._channel_volumes})
+            # los de apps arrancan en el siguiente sondeo (_sync_app_meters)
 
-    def _start_peak_reader(self, sink_name: str):
-        if not _HAS_PAREC or not self._meters_enabled: return
+    @pyqtSlot(bool)
+    def set_meters_enabled(self, enabled: bool):
+        """Compatibilidad: True = vúmetros del mezclador, False = ninguno."""
+        self.set_meter_mode("channels" if enabled else "off")
+
+    def _start_peak_reader(self, sink_name: str, stream_index: Optional[int] = None):
+        if not _HAS_PAREC: return
+        if self._meter_mode != ("apps" if stream_index is not None else "channels"): return
         old = self._peak_readers.get(sink_name)
         if old is not None:
-            if old.is_alive(): return
+            if old.stream_index != stream_index:
+                self._stop_peak_reader(sink_name)       # la app cambió de flujo principal
+            elif old.is_alive():
+                return
             # parec murió (p. ej. el sink se suspendió o se recreó): se relanza,
             # pero como mucho una vez cada 5 s para no entrar en bucle.
-            if time.time() - old.started_at < 5.0: return
-            self._peak_readers.pop(sink_name, None)
-        reader = PeakReader(sink_name, self._peak_cache, self._peak_lock)
+            elif time.time() - old.started_at < 5.0:
+                return
+            else:
+                self._peak_readers.pop(sink_name, None)
+        reader = PeakReader(sink_name, self._peak_cache, self._peak_lock, stream_index)
         reader.start()
         self._peak_readers[sink_name] = reader
+
+    def _sync_app_meters(self, principals: Dict[str, int]):
+        """Un vúmetro por app (el de su flujo principal) mientras se ve la
+        pestaña Aplicaciones."""
+        if self._meter_mode != "apps":
+            return
+        for key in [k for k in self._peak_readers if k.startswith("app:")]:
+            if key[4:] not in principals: self._stop_peak_reader(key)
+        for app_key, si_idx in principals.items():
+            self._start_peak_reader(f"app:{app_key}", si_idx)
 
     def _stop_peak_reader(self, sink_name: str):
         reader = self._peak_readers.pop(sink_name, None)
@@ -878,7 +1229,7 @@ class AudioWorker(QObject):
             self._poll_timer.start()
             if self._peak_timer is None:
                 self._peak_timer = QTimer(self)
-                self._peak_timer.setInterval(20)
+                self._peak_timer.setInterval(33)   # 30 fps: igual de fluido, menos CPU
                 self._peak_timer.timeout.connect(self._emit_peaks)
             if self._meters_enabled: self._peak_timer.start()
             self._poll_loop()
@@ -969,6 +1320,11 @@ class AudioWorker(QObject):
         for sn in list(snapshot.keys()):
             if self._channel_mutes.get(sn, False) or self._channel_volumes.get(sn, 100) == 0:
                 snapshot[sn] = 0.0
+            else:
+                snapshot[sn] = round(snapshot[sn], 3)
+        # En silencio no se manda nada: antes eran 50 señales/s con todo a 0
+        if snapshot == self._last_peaks: return
+        self._last_peaks = snapshot
         try: self.peaks_updated.emit(snapshot)
         except Exception: pass
 
@@ -1294,6 +1650,9 @@ class AudioWorker(QObject):
         try:
             info = self.pulse.sink_info(idx)
             n = len(info.volume.values) if info.volume and info.volume.values else 2
+            cap = self._volume_cap()
+            if cap and self._channel_volumes.get(sink_name, 100) > cap:
+                self._channel_volumes[sink_name] = cap
             vol = self._channel_volumes.get(sink_name, 100) / 100.0
             self._last_sink_set[sink_name] = time.time()
             self.pulse.sink_volume_set(idx, pulsectl.PulseVolumeInfo([vol] * n))
@@ -1320,11 +1679,14 @@ class AudioWorker(QObject):
         if now - max(self._graph_ready_at, self._last_sink_set.get(sink_name, 0.0)) < 5.0:
             self._apply_channel_sink_state(sink_name)
         else:
+            cap = self._volume_cap()
             log("VOLUME", f"{sink_name}: cambiado desde fuera -> {svol}%"
-                          f"{' (mute)' if smute else ''}")
-            self._channel_volumes[sink_name] = svol
+                          f"{' (mute)' if smute else ''}"
+                          f"{f' (tope {cap}%)' if cap and svol > cap else ''}")
+            self._channel_volumes[sink_name] = min(svol, cap) if cap else svol
             self._channel_mutes[sink_name] = smute
             self._save_config()
+            if cap and svol > cap: self._apply_channel_sink_state(sink_name)
 
     @staticmethod
     def _set_app_volume(pulse, si, vol_pct: Optional[int] = None, mute: Optional[bool] = None):
@@ -1390,6 +1752,7 @@ class AudioWorker(QObject):
         self._reconnecting = True
         if self._poll_timer: self._poll_timer.stop()
         if self._peak_timer: self._peak_timer.stop()
+        zero = {k: 0.0 for k in list(self._peak_readers) + list(self._channel_volumes)}
         self._stop_all_peak_readers()
         if self.pulse:
             try: self.pulse.close()
@@ -1400,7 +1763,8 @@ class AudioWorker(QObject):
         # estado de otro (p. ej. no se le aplicaría el volumen del canal).
         self._sink_name_to_index.clear(); self._auto_moved_sis.clear()
         self._volume_checked.clear(); self._move_attempts.clear()
-        try: self.peaks_updated.emit({sn: 0.0 for sn in self._channel_volumes})
+        self._last_peaks = {}
+        try: self.peaks_updated.emit(zero)
         except Exception: pass
         log("PULSE", "Conexión perdida con el servidor de audio; reconectando…")
         wait_time = min(0.5 * (2 ** self._reconnect_attempts), 5.0)
@@ -1474,6 +1838,7 @@ class AudioWorker(QObject):
 
         groups: Dict[str, dict] = {}
         restore_done: set = set()
+        cap = self._volume_cap()
         self._volume_checked &= current_si_idx
         live_pids = set()
         for si in sink_inputs:
@@ -1487,6 +1852,12 @@ class AudioWorker(QObject):
             g = groups.setdefault(ident.key, {"ident": ident, "streams": [],
                 "icon_name": si.proplist.get("application.icon_name", "") or ""})
             g["streams"].append((si, ch_sink))
+            if cap and si.volume and si.volume.value_flat > 1.005:
+                # Con tope de seguridad, ninguna app por encima del 100 %
+                # (pavucontrol permite subirlas hasta el 150 %)
+                try: self._set_app_volume(self.pulse, si, 100)
+                except Exception as e:
+                    if not _is_index_error(e): log_once("VOLUME", f"tope {ident.key}: {e}")
             # OJO: el estado (volumen/mute) se lee del objeto de sink_input_list();
             # pulse.sink_input_mute(idx) con un solo argumento MUTEA la app.
 
@@ -1547,17 +1918,24 @@ class AudioWorker(QObject):
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
         # sin pasar por su canal (sin su volumen) hasta devolverlo a System.
         self._enforce_default_sink(server_default)
+        principals: Dict[str, int] = {}
         for key, g in groups.items():
             ident = g["ident"]
             psi, pch = pick_principal_stream(g["streams"])
+            principals[key] = psi.index
             state.processes.append(ProcessInfo(
                 index=psi.index, name=ident.name, binary=ident.binary,
                 icon_name=g["icon_name"], current_channel_sink_name=pch,
                 volume=int(round(psi.volume.value_flat * 100)) if psi.volume else 100,
-                mute=bool(psi.mute), app_key=key, icon_path=ident.icon_path,
+                # muteada si lo están todos sus flujos (el botón actúa sobre todos)
+                mute=all(bool(s.mute) for s, _ in g["streams"]),
+                app_key=key, icon_path=ident.icon_path,
                 stream_count=len(g["streams"]),
                 mixed_channels=len({ch for _, ch in g["streams"]}) > 1))
+        self._sync_app_meters(principals)
 
+        state.channel_order = self._channel_order(list(state.channels))
+        state.volume_cap = self._volume_cap()
         state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")
@@ -1665,7 +2043,7 @@ class AudioWorker(QObject):
     def set_volume(self, sink_name, volume):
         if not self._try_lock(timeout=2.0): return
         try:
-            volume = max(0, min(100, int(volume)))
+            volume = max(0, min(self._volume_cap() or 100, int(volume)))
             self._channel_volumes[sink_name] = volume
             self._save_config()
             self._apply_channel_sink_state(sink_name)
@@ -1685,6 +2063,132 @@ class AudioWorker(QObject):
         except Exception as e:
             log("ERROR", f"toggle_mute: {e}")
         finally: self._unlock()
+
+    # ------------------------------------------------------------------
+    # Volumen propio de cada app (pestaña Aplicaciones)
+    # ------------------------------------------------------------------
+    def _app_streams(self, app_key: str) -> list:
+        return [si for si in self.pulse.sink_input_list()
+                if not self._is_our_loopback(si) and not self._should_ignore_sink_input(si)
+                and self._resolver.resolve(si).key == app_key]
+
+    @pyqtSlot(str, int)
+    def set_app_volume(self, app_key, volume):
+        """Volumen de la app (todos sus flujos). El fader del canal se aplica
+        encima: suena a app × canal."""
+        if not self._try_lock(timeout=1.0): return
+        try:
+            volume = max(0, min(100, int(volume)))
+            for si in self._app_streams(app_key):
+                try: self._set_app_volume(self.pulse, si, volume)
+                except Exception as e:
+                    if not _is_index_error(e): log_once("VOLUME", f"{app_key}: {e}")
+        except Exception as e:
+            if not _is_index_error(e): log("ERROR", f"set_app_volume: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(str)
+    def toggle_app_mute(self, app_key):
+        if not self._try_lock(timeout=1.0): return
+        try:
+            streams = self._app_streams(app_key)
+            new_mute = not all(bool(si.mute) for si in streams)
+            for si in streams:
+                try: self._set_app_volume(self.pulse, si, None, new_mute)
+                except Exception as e:
+                    if not _is_index_error(e): log_once("VOLUME", f"{app_key}: {e}")
+        except Exception as e:
+            if not _is_index_error(e): log("ERROR", f"toggle_app_mute: {e}")
+        finally: self._unlock()
+
+    # ------------------------------------------------------------------
+    # Orden de los canales y tope de volumen
+    # ------------------------------------------------------------------
+    def _channel_order(self, sinks: List[str]) -> List[str]:
+        """System primero; después el orden guardado (config["channels"]) y,
+        al final, cualquier canal que no esté en la config."""
+        sys_sink = f"{self.CHANNEL_PREFIX}system"
+        order = [sys_sink] if sys_sink in sinks else []
+        for c in self.config.get("channels", []):
+            sn = c.get("sink_name", "")
+            if sn in sinks and sn not in order: order.append(sn)
+        order += sorted(sn for sn in sinks if sn not in order)
+        return order
+
+    @pyqtSlot(list)
+    def reorder_channels(self, order):
+        """Nuevo orden de los canales (arrastrar en el Mezclador). System no se mueve."""
+        try:
+            sys_sink = f"{self.CHANNEL_PREFIX}system"
+            rank = {sn: i for i, sn in enumerate(o for o in order if o != sys_sink)}
+            chans = self.config.get("channels", [])
+            system = [c for c in chans if c.get("sink_name") == sys_sink or
+                      c.get("name") == self.SYSTEM_CHANNEL_VISIBLE_NAME]
+            rest = [c for c in chans if c not in system]
+            rest.sort(key=lambda c: rank.get(c.get("sink_name", ""), len(rank)))
+            if system + rest != chans:
+                self.config["channels"] = system + rest
+                self._save_config()
+        except Exception as e:
+            log("ERROR", f"reorder_channels: {e}")
+
+    def _volume_cap(self) -> int:
+        try: cap = int(self.config.get("volume_cap", 0) or 0)
+        except (TypeError, ValueError): cap = 0
+        return cap if 10 <= cap <= 100 else 0
+
+    @pyqtSlot(int)
+    def set_volume_cap(self, cap):
+        """Tope de seguridad: ningún canal puede pasar de `cap` % (0 = sin tope)."""
+        if not self._try_lock(timeout=2.0):
+            self.config["volume_cap"] = int(cap); self._save_config(); return
+        try:
+            self.config["volume_cap"] = int(cap)
+            cap = self._volume_cap()
+            if cap:
+                for sn, v in list(self._channel_volumes.items()):
+                    if v > cap:
+                        self._channel_volumes[sn] = cap
+                        self._apply_channel_sink_state(sn)
+                log("VOLUME", f"Tope de volumen: {cap}%")
+            self._save_config()
+        except Exception as e:
+            log("ERROR", f"set_volume_cap: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(str, str)
+    def channel_action(self, action, channel):
+        """Atajos de teclado y --action: "mute", "up" o "down" sobre un canal
+        (por nombre visible o sink); canal "*" + "mute" = mutear/desmutear todos."""
+        sinks = list(self._channel_volumes)
+        if channel == "*" and action == "mute":
+            targets = sinks
+        else:
+            targets = [sn for sn in sinks if sn == channel] or \
+                [sn for sn, d in self._channel_descriptions().items()
+                 if d.lower() == (channel or "").lower()]
+        if not targets:
+            log("ACTION", f"canal desconocido: {channel!r}"); return
+        if action == "mute":
+            if channel == "*":
+                new = not all(self._channel_mutes.get(sn, False) for sn in targets)
+                for sn in targets:
+                    if self._channel_mutes.get(sn, False) != new: self.toggle_mute(sn)
+            else:
+                self.toggle_mute(targets[0])
+        elif action in ("up", "down"):
+            sn = targets[0]
+            cur = self._channel_volumes.get(sn, 100)
+            self.set_volume(sn, cur + (5 if action == "up" else -5))
+        else:
+            log("ACTION", f"acción desconocida: {action!r}")
+
+    def _channel_descriptions(self) -> Dict[str, str]:
+        res = {}
+        for c in self.config.get("channels", []):
+            if c.get("sink_name"): res[c["sink_name"]] = c.get("name", "")
+        res.setdefault(f"{self.CHANNEL_PREFIX}system", self.SYSTEM_CHANNEL_VISIBLE_NAME)
+        return res
 
     @pyqtSlot(str, str)
     def move_app(self, app_key, target_sink_name):
@@ -1935,17 +2439,21 @@ class ChannelStrip(QFrame):
         self.lbl_name = QLabel(info.name)
         self.lbl_name.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_name.setProperty("system", info.is_system)
-        self.lbl_name.setToolTip(info.name)
+        self.lbl_name.setToolTip(self._tooltip(info.name))
         self.lbl_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self.drag_handle = header_wrap   # se arrastra por la cabecera (ver ChannelsPage)
         if not self.is_system:
             header.addStretch(1)
             header.addWidget(self.lbl_name)
             header.addStretch(1)
             b1 = QPushButton("✎"); b1.setObjectName("IconBtn"); b1.setFixedSize(22, 22)
+            b1.setCursor(Qt.CursorShape.PointingHandCursor)
             b1.clicked.connect(self._ask_rename); header.addWidget(b1)
             b2 = QPushButton("×"); b2.setObjectName("IconBtnDanger"); b2.setFixedSize(22, 22)
+            b2.setCursor(Qt.CursorShape.PointingHandCursor)
             b2.clicked.connect(self._ask_delete); header.addWidget(b2)
+            header_wrap.setCursor(Qt.CursorShape.OpenHandCursor)
         else:
             header.addWidget(self.lbl_name, 1)
         root.addWidget(header_wrap)
@@ -2010,9 +2518,16 @@ class ChannelStrip(QFrame):
             v, self._volume_to_emit = self._volume_to_emit, None
             self.volume_changed.emit(self.sink_name, v)
 
+    def _tooltip(self, name: str) -> str:
+        return name if self.is_system else f"{name}\nArrastra para cambiarlo de sitio"
+
+    def set_dragging(self, on: bool):
+        self.setProperty("dragging", on)
+        self.style().unpolish(self); self.style().polish(self)
+
     def _ask_rename(self):
         name, ok = QInputDialog.getText(self, "Renombrar", "Nuevo nombre:",
-                                        text=self.lbl_name.toolTip())
+                                        text=self._current_name)
         if ok and name.strip():
             self.rename_requested.emit(self.sink_name, name.strip())
 
@@ -2025,7 +2540,7 @@ class ChannelStrip(QFrame):
         if self._current_name != info.name:
             self._current_name = info.name
             self._apply_dynamic_width(info.name)
-            self.lbl_name.setToolTip(info.name)
+            self.lbl_name.setToolTip(self._tooltip(info.name))
         if self._pending_volume is not None:
             # Si el worker no confirma en 3 s (p. ej. estaba reconectando y el
             # cambio se perdió), se deja de esperar y el fader vuelve a mostrar
@@ -2120,10 +2635,16 @@ class AddChannelDialog(QDialog):
 # ======================================================================
 class ChannelsPage(QWidget):
     add_channel_requested = pyqtSignal(str)
+    reorder_requested = pyqtSignal(list)
+
     def __init__(self, worker):
         super().__init__()
         self.worker = worker
         self.strips: Dict[str, ChannelStrip] = {}
+        self._handles: Dict[QObject, str] = {}     # cabecera -> sink del canal
+        self._drag: Optional[dict] = None
+        self._pending_order: Optional[List[str]] = None
+        self._pending_until = 0.0
         self._build_ui()
 
     def _build_ui(self):
@@ -2135,11 +2656,11 @@ class ChannelsPage(QWidget):
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.clicked.connect(self._on_add); header.addWidget(b)
         l.addLayout(header)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        self.scroll = scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        container = QWidget()
+        self.container = container = QWidget()
         container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.grid = QHBoxLayout(container)
         self.grid.setSpacing(16); self.grid.setContentsMargins(0, 0, 0, 0)
@@ -2160,44 +2681,105 @@ class ChannelsPage(QWidget):
             n = d.get_name()
             if n: self.add_channel_requested.emit(n)
 
+    # ---------------- Orden ----------------
+    def _layout_order(self) -> List[str]:
+        res = []
+        for i in range(self.grid.count()):
+            it = self.grid.itemAt(i)
+            w = it.widget() if it is not None else None
+            if isinstance(w, ChannelStrip): res.append(w.sink_name)
+        return res
+
+    def _apply_order(self, ordered: List[str]):
+        """Coloca las tiras en ese orden (sin destruirlas)."""
+        for pos, sn in enumerate(ordered):
+            w = self.strips[sn]
+            if self.grid.indexOf(w) != pos:
+                self.grid.removeWidget(w)
+                self.grid.insertWidget(pos, w)
+
+    # ---------------- Arrastrar para reordenar ----------------
+    def eventFilter(self, obj, ev):
+        sn = self._handles.get(obj)
+        if sn is None: return False
+        t = ev.type()
+        if t == ev.Type.MouseButtonPress and ev.button() == Qt.MouseButton.LeftButton:
+            self._drag = {"sn": sn, "x0": ev.globalPosition().x(), "active": False}
+            return True
+        if t == ev.Type.MouseMove and self._drag and self._drag["sn"] == sn:
+            gx = ev.globalPosition().x()
+            if not self._drag["active"]:
+                if abs(gx - self._drag["x0"]) < QApplication.startDragDistance():
+                    return False
+                self._drag["active"] = True
+                self.strips[sn].set_dragging(True)
+                obj.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._drag_to(sn, ev.globalPosition().toPoint())
+            return True
+        if t == ev.Type.MouseButtonRelease and self._drag and self._drag["sn"] == sn:
+            active = self._drag["active"]; self._drag = None
+            if active:
+                obj.setCursor(Qt.CursorShape.OpenHandCursor)
+                self.strips[sn].set_dragging(False)
+                order = self._layout_order()
+                self._pending_order = order
+                self._pending_until = time.time() + 3.0
+                self.reorder_requested.emit(order)
+                return True
+        return False
+
+    def _drag_to(self, sn: str, global_pos):
+        x = self.container.mapFromGlobal(global_pos).x()
+        order = self._layout_order()
+        others = [o for o in order if o != sn]
+        # System siempre el primero: se cuenta cuántos canales (no System)
+        # quedan a la izquierda del cursor
+        fixed = [o for o in others if self.strips[o].is_system]
+        movable = [o for o in others if not self.strips[o].is_system]
+        before = sum(1 for o in movable if self.strips[o].geometry().center().x() < x)
+        new_order = fixed + movable[:before] + [sn] + movable[before:]
+        if new_order != order:
+            self._apply_order(new_order)
+        # Arrastrar cerca del borde desplaza la vista (muchos canales)
+        vp = self.scroll.viewport()
+        vx = vp.mapFromGlobal(global_pos).x()
+        bar = self.scroll.horizontalScrollBar()
+        if vx < 40: bar.setValue(bar.value() - 20)
+        elif vx > vp.width() - 40: bar.setValue(bar.value() + 20)
+
+    # ---------------- Estado ----------------
     @pyqtSlot(object)
     def on_state_updated(self, state):
         current = set(state.channels.keys())
-        existing = set(self.strips.keys())
-        for sn in existing - current:
-            w = self.strips.pop(sn); w.setParent(None); w.deleteLater()
-        ordered = sorted(current, key=lambda sn: (
-            not state.channels[sn].is_system,
-            state.channels[sn].name.lower()))
-        current_order = []
-        for i in range(self.grid.count()):
-            it = self.grid.itemAt(i)
-            if it is None: continue
-            w = it.widget()
-            if w is None or w is self.btn_add_strip: continue
-            if hasattr(w, 'sink_name'): current_order.append(w.sink_name)
-        if current_order != ordered:
-            while self.grid.count() > 0:
-                it = self.grid.takeAt(0)
-                if it is None: continue
-                w = it.widget()
-                if w is not None and w is not self.btn_add_strip:
-                    w.setParent(None)
-            for sn in ordered:
-                if sn not in self.strips:
-                    info = state.channels[sn]
-                    strip = ChannelStrip(info)
-                    strip.volume_changed.connect(self.worker.set_volume)
-                    strip.mute_toggled.connect(self.worker.toggle_mute)
-                    strip.rename_requested.connect(self.worker.rename_channel)
-                    strip.delete_requested.connect(self.worker.remove_channel)
-                    self.strips[sn] = strip
-                self.grid.addWidget(self.strips[sn])
-            self.grid.addWidget(self.btn_add_strip)
-            self.grid.addStretch(1)
+        for sn in set(self.strips) - current:
+            w = self.strips.pop(sn)
+            self._handles.pop(w.drag_handle, None)
+            if self._drag and self._drag["sn"] == sn: self._drag = None
+            w.setParent(None); w.deleteLater()
+        ordered = [sn for sn in state.channel_order if sn in current]
+        ordered += sorted(sn for sn in current if sn not in ordered)
+        if self._pending_order is not None:
+            # Recién soltado: hasta que el worker lo confirme manda el orden local
+            if ordered == self._pending_order or time.time() > self._pending_until:
+                self._pending_order = None
+            elif set(self._pending_order) == current:
+                ordered = list(self._pending_order)
         for sn in ordered:
-            if sn in self.strips:
-                self.strips[sn].update_state(state.channels[sn])
+            if sn not in self.strips:
+                strip = ChannelStrip(state.channels[sn])
+                strip.volume_changed.connect(self.worker.set_volume)
+                strip.mute_toggled.connect(self.worker.toggle_mute)
+                strip.rename_requested.connect(self.worker.rename_channel)
+                strip.delete_requested.connect(self.worker.remove_channel)
+                if not strip.is_system:
+                    strip.drag_handle.installEventFilter(self)
+                    self._handles[strip.drag_handle] = sn
+                self.strips[sn] = strip
+                self.grid.insertWidget(len(self._layout_order()), strip)
+        if not (self._drag and self._drag["active"]) and self._layout_order() != ordered:
+            self._apply_order(ordered)
+        for sn in ordered:
+            self.strips[sn].update_state(state.channels[sn])
 
     @pyqtSlot(dict)
     def on_peaks_updated(self, peaks: dict):
@@ -2319,22 +2901,96 @@ class DesktopIconIndex:
         return found
 
 
+class AppVolumeWidget(QWidget):
+    """Barra de volumen de una app con su vúmetro debajo y el porcentaje."""
+    volume_changed = pyqtSignal(str, int)
+
+    def __init__(self, app_key: str, volume: int):
+        super().__init__()
+        self.app_key = app_key
+        self._dragging = False
+        self._last_user_change = 0.0
+        self._muted = False
+        self._to_emit: Optional[int] = None
+        self._emit_timer = QTimer(self); self._emit_timer.setSingleShot(True)
+        self._emit_timer.setInterval(30); self._emit_timer.timeout.connect(self._flush)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(self); row.setContentsMargins(8, 0, 4, 0); row.setSpacing(10)
+        col = QVBoxLayout(); col.setContentsMargins(0, 0, 0, 0); col.setSpacing(4)
+        col.addStretch(1)
+        self.slider = no_wheel(QSlider(Qt.Orientation.Horizontal))
+        self.slider.setObjectName("AppFader")
+        self.slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.slider.setRange(0, 100); self.slider.setValue(volume)
+        self.slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.slider.sliderPressed.connect(lambda: setattr(self, "_dragging", True))
+        self.slider.sliderReleased.connect(self._on_released)
+        self.slider.valueChanged.connect(self._on_moved)
+        self.meter = PeakMeter(width=4, horizontal=True)
+        col.addWidget(self.slider); col.addWidget(self.meter)
+        col.addStretch(1)
+        row.addLayout(col, 1)
+        self.lbl = QLabel(f"{volume}%"); self.lbl.setObjectName("AppVolValue")
+        self.lbl.setFixedWidth(38)
+        self.lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.lbl)
+
+    def _on_moved(self, v):
+        self._last_user_change = time.time()
+        self.lbl.setText(f"{v}%")
+        self._to_emit = v
+        if not self._emit_timer.isActive(): self._emit_timer.start()
+
+    def _on_released(self):
+        self._dragging = False; self._last_user_change = time.time()
+        self._flush()
+
+    def _flush(self):
+        self._emit_timer.stop()
+        if self._to_emit is not None:
+            v, self._to_emit = self._to_emit, None
+            self.volume_changed.emit(self.app_key, v)
+
+    def update_volume(self, volume: int, muted: bool):
+        self._muted = muted
+        if muted: self.meter.set_level(0.0)
+        # Mientras lo mueves (y un segundo después) manda tu mano, no el sondeo
+        if self._dragging or time.time() - self._last_user_change < 1.0: return
+        if self.slider.value() != volume:
+            self.slider.blockSignals(True); self.slider.setValue(volume)
+            self.slider.blockSignals(False)
+            self.lbl.setText(f"{volume}%")
+
+    def set_peak(self, level: float):
+        self.meter.set_level(0.0 if self._muted else level)
+
+
 class ProcessTable(QTableWidget):
     move_requested = pyqtSignal(str, str)   # (app_key, sink del canal)
+    volume_requested = pyqtSignal(str, int)  # (app_key, volumen)
+    mute_requested = pyqtSignal(str)         # app_key
+    COL_ICON, COL_NAME, COL_VOL, COL_CHANNEL, COL_MUTE = range(5)
     UNROUTED_LABEL = "— Fuera del mezclador —"
+    ENGINE_ICONS = {"chromium", "chromium-browser", "google-chrome", "chrome",
+                    "electron", "org.chromium.chromium"}
+    ENGINE_BINARIES = {"chromium", "chromium-browser", "chrome", "google-chrome",
+                       "google-chrome-stable", "electron"}
 
     def __init__(self):
         super().__init__()
         self._icon_cache: Dict[str, QIcon] = {}
         self._desktop_icons = DesktopIconIndex()
 
-        self.setColumnCount(3)
-        self.setHorizontalHeaderLabels(["", "APLICACIÓN", "CANAL DE AUDIO"])
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(0, 44)
-        self.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(2, 280)
+        self.setColumnCount(5)
+        self.setHorizontalHeaderLabels(["", "APLICACIÓN", "VOLUMEN", "CANAL DE AUDIO", ""])
+        hh = self.horizontalHeader()
+        for col, width in ((self.COL_ICON, 44), (self.COL_VOL, 230),
+                           (self.COL_CHANNEL, 220), (self.COL_MUTE, 100)):
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            self.setColumnWidth(col, width)
+        hh.setSectionResizeMode(self.COL_NAME, QHeaderView.ResizeMode.Stretch)
+        hh.setMinimumSectionSize(40)
 
         self.setIconSize(QSize(24, 24))
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -2350,6 +3006,8 @@ class ProcessTable(QTableWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.rows_map: Dict[str, int] = {}
         self.combos: Dict[str, QComboBox] = {}
+        self.vol_widgets: Dict[str, AppVolumeWidget] = {}
+        self.mute_btns: Dict[str, QPushButton] = {}
         # Mensaje cuando no hay ninguna app sonando (si no, la tabla vacía
         # parece rota)
         self._empty_hint = QLabel("Aún no hay ninguna app con audio.\n"
@@ -2383,8 +3041,13 @@ class ProcessTable(QTableWidget):
         key = icon_path or f"{binary}|{icon_name}|{app_name}"
         if key in self._icon_cache:
             return self._icon_cache[key]
+        # Las apps Electron/Chromium (Sidra, Discord, Spotify web…) mandan el
+        # icono del motor ("chromium-browser"), no el suyo: en ellas manda el
+        # icono de su propio binario/.desktop y el del motor queda de último recurso.
+        engine_icon = (icon_name or "").lower() in self.ENGINE_ICONS and \
+            (binary or "").lower() not in self.ENGINE_BINARIES
         ic = QIcon(icon_path) if icon_path else QIcon()        # 1) Steam
-        if ic.isNull():                                        # 2) el que manda la app
+        if ic.isNull() and not engine_icon:                    # 2) el que manda la app
             ic = self._icon_from_name(icon_name)
         if ic.isNull() and binary:                             # 3) tu tema, por binario
             alias = DesktopIconIndex.ALIASES.get(binary.lower(), "")
@@ -2392,10 +3055,12 @@ class ProcessTable(QTableWidget):
                 ic = QIcon.fromTheme(n)
                 if not ic.isNull(): break
         if ic.isNull():                                        # 4) su .desktop
-            ic = self._icon_from_name(
-                self._desktop_icons.icon_value_for(binary, app_name, icon_name))
+            names = (binary, app_name) if engine_icon else (binary, app_name, icon_name)
+            ic = self._icon_from_name(self._desktop_icons.icon_value_for(*names))
         if ic.isNull():                                        # 5) archivo por binario
             ic = self._icon_from_name(binary)
+        if ic.isNull() and engine_icon:                        # 5b) el del motor
+            ic = self._icon_from_name(icon_name)
         if ic.isNull():                                        # 6) genérico
             for c in ("application-x-executable", "application-default-icon"):
                 ic = QIcon.fromTheme(c)
@@ -2411,6 +3076,8 @@ class ProcessTable(QTableWidget):
             self.removeRow(row)
         for k in gone:
             self.combos.pop(k, None)
+            self.vol_widgets.pop(k, None)
+            self.mute_btns.pop(k, None)
         self.rows_map = {}
         for r in range(self.rowCount()):
             it = self.item(r, 0)
@@ -2438,13 +3105,45 @@ class ProcessTable(QTableWidget):
         f = it1.font(); f.setBold(True); it1.setFont(f)
         self.setItem(row, 1, it1)
 
+        vw = AppVolumeWidget(app_key, 100)
+        vw.volume_changed.connect(self.volume_requested)
+        self.setCellWidget(row, self.COL_VOL, vw)
+        self.vol_widgets[app_key] = vw
+
         combo = no_wheel(QComboBox())
         combo.setProperty("app_key", app_key)
         self._fill_combo(combo, ch_map, unrouted=False)
         combo.setMinimumHeight(32); combo.setMaximumHeight(34)
         combo.currentIndexChanged.connect(self._on_combo_changed)
-        self.setCellWidget(row, 2, combo)
+        self.setCellWidget(row, self.COL_CHANNEL, self._centered(combo, 8, expand=True))
         self.combos[app_key] = combo
+
+        btn = QPushButton("MUTE"); btn.setObjectName("AppMuteBtn")
+        btn.setCheckable(True); btn.setFixedSize(64, 28)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip("Silenciar solo esta app")
+        btn.clicked.connect(lambda _c=False, k=app_key: self.mute_requested.emit(k))
+        self.setCellWidget(row, self.COL_MUTE, self._centered(btn, 0))
+        self.mute_btns[app_key] = btn
+
+    @staticmethod
+    def _centered(w: QWidget, hmargin: int, expand: bool = False) -> QWidget:
+        """Envoltorio para centrar un control en vertical dentro de la fila
+        (y, con expand, que ocupe todo el ancho de la columna)."""
+        box = QWidget(); box.setStyleSheet("background: transparent;")
+        l = QHBoxLayout(box); l.setContentsMargins(hmargin, 0, hmargin, 0)
+        if expand:
+            l.addWidget(w, 1, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            l.setAlignment(Qt.AlignmentFlag.AlignCenter); l.addWidget(w)
+        return box
+
+    def set_peaks(self, peaks: dict):
+        for key, level in peaks.items():
+            if key.startswith("app:"):
+                w = self.vol_widgets.get(key[4:])
+                if w is not None: w.set_peak(level)
 
     def _update_row(self, row, proc, ch_map):
         it0, it1 = self.item(row, 0), self.item(row, 1)
@@ -2468,6 +3167,13 @@ class ProcessTable(QTableWidget):
         tip = "\n".join(tip)
         if it1.toolTip() != tip:
             it1.setToolTip(tip)
+
+        vw = self.vol_widgets.get(proc.app_key)
+        if vw is not None: vw.update_volume(proc.volume, proc.mute)
+        btn = self.mute_btns.get(proc.app_key)
+        if btn is not None and btn.isChecked() != proc.mute:
+            btn.blockSignals(True); btn.setChecked(proc.mute)
+            btn.setText("MUTED" if proc.mute else "MUTE"); btn.blockSignals(False)
 
         combo = self.combos.get(proc.app_key)
         if combo is not None and not combo.view().isVisible():
@@ -2509,16 +3215,22 @@ class AppsPage(QWidget):
         h = QHBoxLayout()
         t = QLabel("Aplicaciones"); t.setObjectName("PageTitle")
         h.addWidget(t); h.addStretch()
-        hint = QLabel("Cambia el canal de cada app desde el desplegable")
+        hint = QLabel("Volumen y canal de cada app")
         hint.setObjectName("SubTitle"); h.addWidget(hint)
         l.addLayout(h)
         self.table = ProcessTable()
         self.table.move_requested.connect(self.worker.move_app)
+        self.table.volume_requested.connect(self.worker.set_app_volume)
+        self.table.mute_requested.connect(self.worker.toggle_app_mute)
         l.addWidget(self.table, 1)
 
     @pyqtSlot(object)
     def on_state_updated(self, state):
         self.table.update_state(state)
+
+    @pyqtSlot(dict)
+    def on_peaks_updated(self, peaks: dict):
+        self.table.set_peaks(peaks)
 
 # ======================================================================
 # OUTPUT PAGE
@@ -2594,10 +3306,16 @@ class OutputPage(QWidget):
 # ======================================================================
 class SettingsPage(QWidget):
     prefs_changed = pyqtSignal()
+    volume_cap_changed = pyqtSignal(int)        # 0 = sin tope
+    shortcuts_toggled = pyqtSignal(bool)
+    check_updates_requested = pyqtSignal()
 
-    def __init__(self, tray_available: bool = False):
+    def __init__(self, tray_available: bool = False, volume_cap: int = 0,
+                 shortcuts_available: bool = False):
         super().__init__()
         self._tray_available = tray_available
+        self._volume_cap = volume_cap
+        self._shortcuts_available = shortcuts_available
         self._build_ui()
 
     def _build_ui(self):
@@ -2624,8 +3342,135 @@ class SettingsPage(QWidget):
         cl.addWidget(self.chk_autostart)
         l.addWidget(card)
         l.addWidget(self._build_tray_card())
+        l.addWidget(self._build_safety_card())
+        l.addWidget(self._build_shortcuts_card())
+        l.addWidget(self._build_updates_card())
         l.addWidget(self._build_about_card())
         l.addStretch()
+
+    @staticmethod
+    def _card(title: str, hint: str):
+        card = QFrame(); card.setObjectName("ChannelStrip")
+        cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(8)
+        lbl = QLabel(title); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
+        h = QLabel(hint); h.setObjectName("SettingHint"); h.setWordWrap(True)
+        h.setTextFormat(Qt.TextFormat.RichText)
+        h.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        cl.addWidget(h)
+        return card, cl, h
+
+    # ---------------- Volumen máximo de seguridad ----------------
+    def _build_safety_card(self) -> QFrame:
+        card, cl, _ = self._card(
+            "Volumen máximo de seguridad",
+            "Ningún canal podrá pasar de este volumen, ni desde KORVEX ni desde el control "
+            "de volumen del sistema. Evita sustos con los altavoces.")
+        self.chk_cap = QCheckBox("Limitar el volumen de los canales")
+        self.chk_cap.setChecked(bool(self._volume_cap))
+        cl.addWidget(self.chk_cap)
+        row = QHBoxLayout(); row.setSpacing(12)
+        self.cap_slider = no_wheel(QSlider(Qt.Orientation.Horizontal))
+        self.cap_slider.setObjectName("AppFader")
+        self.cap_slider.setRange(2, 20)          # x5: del 10 % al 100 %
+        self.cap_slider.setValue((self._volume_cap or 80) // 5)
+        self.cap_slider.setMaximumWidth(320)
+        self.lbl_cap = QLabel(f"{self.cap_slider.value() * 5} %")
+        self.lbl_cap.setObjectName("AppVolValue"); self.lbl_cap.setFixedWidth(48)
+        row.addWidget(self.cap_slider, 1); row.addWidget(self.lbl_cap); row.addStretch()
+        cl.addLayout(row)
+        self.cap_slider.setEnabled(self.chk_cap.isChecked())
+        self.cap_slider.valueChanged.connect(lambda v: self.lbl_cap.setText(f"{v * 5} %"))
+        self.cap_slider.sliderReleased.connect(self._emit_cap)
+        self.cap_slider.valueChanged.connect(
+            lambda _v: None if self.cap_slider.isSliderDown() else self._emit_cap())
+        self.chk_cap.toggled.connect(self._on_cap_toggled)
+        return card
+
+    def _on_cap_toggled(self, on: bool):
+        self.cap_slider.setEnabled(on)
+        self._emit_cap()
+
+    def _emit_cap(self):
+        cap = self.cap_slider.value() * 5 if self.chk_cap.isChecked() else 0
+        if cap != self._volume_cap:
+            self._volume_cap = cap
+            self.volume_cap_changed.emit(cap)
+
+    # ---------------- Atajos de teclado ----------------
+    def _build_shortcuts_card(self) -> QFrame:
+        if self._shortcuts_available:
+            hint = ("Mutear un canal, subir o bajar su volumen, mutear todo o mostrar la "
+                    "ventana desde cualquier sitio, también dentro de un juego. Las acciones "
+                    "aparecen en <b>Preferencias del sistema → Atajos → KORVEX Audio Console</b> "
+                    "sin ninguna tecla: tú eliges cuáles usar y KDE te avisa si chocan con otro atajo.")
+        else:
+            hint = ("Tu escritorio no tiene el servicio de atajos de KDE. Puedes crear atajos "
+                    "personalizados en tu escritorio que ejecuten, por ejemplo:<br>"
+                    "<code>korvex-audio-console --action mute:Gaming</code><br>"
+                    "Acciones: <code>mute:</code>, <code>up:</code> y <code>down:</code> seguidas del "
+                    "nombre del canal; <code>mute:*</code> mutea todo y <code>show</code> muestra la ventana.")
+        card, cl, _ = self._card("Atajos de teclado", hint)
+        if self._shortcuts_available:
+            prefs = load_ui_prefs()
+            self.chk_shortcuts = QCheckBox("Activar atajos globales")
+            self.chk_shortcuts.setChecked(prefs["shortcuts_enabled"])
+            cl.addWidget(self.chk_shortcuts)
+            self.btn_keys = QPushButton("Elegir teclas…")
+            self.btn_keys.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_keys.setEnabled(prefs["shortcuts_enabled"])
+            self.btn_keys.clicked.connect(self._open_key_settings)
+            row = QHBoxLayout(); row.addWidget(self.btn_keys); row.addStretch()
+            cl.addLayout(row)
+            self.chk_shortcuts.toggled.connect(self._on_shortcuts_toggled)
+        return card
+
+    def _on_shortcuts_toggled(self, on: bool):
+        prefs = load_ui_prefs(); prefs["shortcuts_enabled"] = on; save_ui_prefs(prefs)
+        self.btn_keys.setEnabled(on)
+        self.shortcuts_toggled.emit(on)
+
+    def _open_key_settings(self):
+        if not GlobalShortcuts.open_settings():
+            QMessageBox.information(self, "Atajos de teclado",
+                "Abre Preferencias del sistema → Atajos → KORVEX Audio Console.")
+
+    # ---------------- Actualizaciones ----------------
+    def _build_updates_card(self) -> QFrame:
+        card, cl, _ = self._card(
+            "Actualizaciones",
+            "KORVEX mira en GitHub si hay una versión nueva y te avisa; puedes instalarla "
+            "con un clic (te pedirá tu contraseña).")
+        prefs = load_ui_prefs()
+        self.chk_updates = QCheckBox("Buscar actualizaciones al iniciar (una vez al día)")
+        self.chk_updates.setChecked(prefs["check_updates"])
+        self.chk_updates.toggled.connect(self._on_updates_toggled)
+        cl.addWidget(self.chk_updates)
+        row = QHBoxLayout(); row.setSpacing(12)
+        self.btn_check = QPushButton("Buscar ahora")
+        self.btn_check.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check.clicked.connect(self._on_check_now)
+        self.lbl_update = QLabel(""); self.lbl_update.setObjectName("SettingHint")
+        self.lbl_update.setTextFormat(Qt.TextFormat.PlainText)
+        row.addWidget(self.btn_check); row.addWidget(self.lbl_update, 1)
+        cl.addLayout(row)
+        return card
+
+    def _on_updates_toggled(self, on: bool):
+        prefs = load_ui_prefs(); prefs["check_updates"] = on; save_ui_prefs(prefs)
+
+    def _on_check_now(self):
+        self.btn_check.setEnabled(False)
+        self.lbl_update.setText("Buscando…")
+        self.check_updates_requested.emit()
+
+    def show_update_result(self, info: dict):
+        self.btn_check.setEnabled(True)
+        if info.get("error"):
+            self.lbl_update.setText(f"No se pudo comprobar: {info['error']}")
+        elif info.get("version"):
+            self.lbl_update.setText(f"Hay una versión nueva: {info['version']}")
+        else:
+            self.lbl_update.setText(f"Tienes la última versión ({APP_VERSION}).")
 
     def _build_tray_card(self) -> QFrame:
         card = QFrame(); card.setObjectName("ChannelStrip")
@@ -2720,11 +3565,66 @@ class SettingsPage(QWidget):
                 self.chk_autostart.blockSignals(False)
 
 # ======================================================================
+# UPDATE DIALOG
+# ======================================================================
+class UpdateDialog(QDialog):
+    restart_requested = pyqtSignal()
+
+    def __init__(self, updater: "UpdateChecker", parent=None):
+        super().__init__(parent)
+        self.updater = updater
+        info = updater.latest
+        self.setWindowTitle("Actualización disponible"); self.resize(620, 520)
+        l = QVBoxLayout(self); l.setContentsMargins(24, 24, 24, 24); l.setSpacing(14)
+        title = QLabel(f"KORVEX Audio Console {info.get('version', '')}")
+        title.setObjectName("SettingLabel"); title.setTextFormat(Qt.TextFormat.PlainText)
+        l.addWidget(title)
+        sub = QLabel(f"Tienes la {APP_VERSION}. Tus canales, asignaciones y ajustes se mantienen.")
+        sub.setObjectName("SettingHint"); sub.setWordWrap(True); l.addWidget(sub)
+        from PyQt6.QtWidgets import QTextBrowser
+        notes = QTextBrowser(); notes.setOpenExternalLinks(True)
+        notes.setStyleSheet(f"background-color: {PANEL_BG}; border: 1px solid {BORDER}; "
+                            f"border-radius: 8px; padding: 10px; color: {TEXT_MAIN};")
+        notes.setMarkdown(info.get("notes") or "Sin notas.")
+        l.addWidget(notes, 1)
+        self.lbl_status = QLabel(""); self.lbl_status.setObjectName("SettingHint")
+        self.lbl_status.setWordWrap(True); self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
+        l.addWidget(self.lbl_status)
+        row = QHBoxLayout(); row.addStretch()
+        self.btn_later = QPushButton("Más tarde"); self.btn_later.clicked.connect(self.reject)
+        self.can_install = is_installed_package() and bool(info.get("deb_url"))
+        self.btn_go = QPushButton("Actualizar ahora" if self.can_install else "Abrir descarga")
+        self.btn_go.setObjectName("PrimaryBtn")
+        self.btn_go.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_go.clicked.connect(self._go)
+        row.addWidget(self.btn_later); row.addWidget(self.btn_go)
+        l.addLayout(row)
+        updater.progress.connect(self.lbl_status.setText)
+        updater.install_finished.connect(self._on_finished)
+
+    def _go(self):
+        if not self.can_install:
+            QDesktopServices.openUrl(QUrl(self.updater.latest.get("page") or APP_REPO_URL))
+            self.accept(); return
+        self.btn_go.setEnabled(False); self.btn_later.setEnabled(False)
+        self.updater.install()
+
+    def _on_finished(self, ok: bool, msg: str):
+        if ok:
+            self.lbl_status.setText("Instalada. KORVEX se reinicia…")
+            QTimer.singleShot(800, self.restart_requested.emit)
+            QTimer.singleShot(800, self.accept)
+        else:
+            self.lbl_status.setText(msg)
+            self.btn_go.setEnabled(True); self.btn_later.setEnabled(True)
+
+# ======================================================================
 # MAIN WINDOW
 # ======================================================================
 class MainWindow(QMainWindow):
     shutdown_requested = pyqtSignal()
-    meters_enabled = pyqtSignal(bool)
+    meter_mode_changed = pyqtSignal(str)
+    channel_action_requested = pyqtSignal(str, str)
     def __init__(self):
         super().__init__()
         self.setWindowTitle("KORVEX Audio Console")
@@ -2741,12 +3641,23 @@ class MainWindow(QMainWindow):
         central = QWidget(); self.setCentralWidget(central)
         ml = QHBoxLayout(central); ml.setContentsMargins(0, 0, 0, 0); ml.setSpacing(0)
         self.sidebar = QListWidget(); self.sidebar.setObjectName("SideBar")
-        self.sidebar.setFixedWidth(240)
+        # (el ancho lo fija el contenedor SideBarWrap)
         for label in ("🎚️  Mezclador", "🎛️  Aplicaciones", "🎧  Salida Maestra",
                       "⚙️  Ajustes"):
             self.sidebar.addItem(QListWidgetItem(label))
         self.sidebar.setCurrentRow(0)
-        ml.addWidget(self.sidebar)
+        # Barra lateral + aviso de actualización (abajo, solo si hay versión nueva)
+        side = QWidget(); side.setObjectName("SideBarWrap"); side.setFixedWidth(240)
+        side.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        sl = QVBoxLayout(side); sl.setContentsMargins(0, 0, 1, 0); sl.setSpacing(0)   # 1 px: la línea del borde
+        sl.addWidget(self.sidebar, 1)
+        self.btn_update = QPushButton(""); self.btn_update.setObjectName("PrimaryBtn")
+        self.btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_update.clicked.connect(self._show_update_dialog)
+        self.btn_update.hide()
+        bw = QHBoxLayout(); bw.setContentsMargins(12, 8, 12, 16); bw.addWidget(self.btn_update)
+        sl.addLayout(bw)
+        ml.addWidget(side)
         self.stack = QStackedWidget()
         self.channels_page = ChannelsPage(self.worker)
         self.apps_page = AppsPage(self.worker)
@@ -2754,32 +3665,119 @@ class MainWindow(QMainWindow):
         self._quitting = False          # True = cerrar de verdad (no a la bandeja)
         self._tray_hint_shown = False
         self._tray: Optional[QSystemTrayIcon] = None
-        self.settings_page = SettingsPage(QSystemTrayIcon.isSystemTrayAvailable())
+        self.shortcuts = GlobalShortcuts(self)
+        self.shortcuts.triggered.connect(self.handle_action)
+        self._shortcut_channels: Optional[Dict[str, str]] = None
+        self._shortcuts_on = load_ui_prefs()["shortcuts_enabled"]
+        self.updater = UpdateChecker(self)
+        self.updater.checked.connect(self._on_update_checked)
+        self._restart_after_quit = False
+        self.settings_page = SettingsPage(QSystemTrayIcon.isSystemTrayAvailable(),
+                                          self.worker._volume_cap(),
+                                          self.shortcuts.available())
         self.settings_page.prefs_changed.connect(self._update_tray)
+        self.settings_page.volume_cap_changed.connect(self.worker.set_volume_cap)
+        self.settings_page.shortcuts_toggled.connect(self._on_shortcuts_toggled)
+        self.settings_page.check_updates_requested.connect(self.updater.check)
         self.stack.addWidget(self.channels_page)
         self.stack.addWidget(self.apps_page)
         self.stack.addWidget(self.output_page)
         self.stack.addWidget(self.settings_page)
         ml.addWidget(self.stack)
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.sidebar.currentRowChanged.connect(lambda _r: self._sync_meters())
 
         self.worker.state_updated.connect(self.channels_page.on_state_updated)
         self.worker.state_updated.connect(self.apps_page.on_state_updated)
         self.worker.state_updated.connect(self.output_page.on_state_updated)
+        self.worker.state_updated.connect(self._sync_shortcuts)
+        self.channel_action_requested.connect(self.worker.channel_action)
         self.worker.peaks_updated.connect(self.channels_page.on_peaks_updated)
+        self.worker.peaks_updated.connect(self.apps_page.on_peaks_updated)
 
         self.worker.error_occurred.connect(self._on_fatal_error)
         self.worker.operation_finished.connect(self._on_op_finished)
         self.worker.finished.connect(lambda: log("WORKER", "finished"))
         self.worker.finished.connect(self.thread.quit, Qt.ConnectionType.DirectConnection)
         self.shutdown_requested.connect(self.worker.stop)
-        self.meters_enabled.connect(self.worker.set_meters_enabled)
-        self._meters_on = True
+        self.meter_mode_changed.connect(self.worker.set_meter_mode)
+        self._meter_mode = "channels"
         self.channels_page.add_channel_requested.connect(self.worker.add_channel)
+        self.channels_page.reorder_requested.connect(self.worker.reorder_channels)
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
         self.thread.started.connect(self.worker.start)
         self.thread.start()
         self._update_tray()
+        prefs = load_ui_prefs()
+        if prefs["check_updates"] and time.time() - prefs["last_update_check"] > 20 * 3600:
+            QTimer.singleShot(8000, self._auto_check_updates)
+
+    # ---------------- Acciones (atajos globales y --action) ----------------
+    @pyqtSlot(str)
+    def handle_action(self, spec: str):
+        """"mute:Gaming", "up:Gaming", "down:Gaming", "mute:*" o "show"."""
+        spec = (spec or "").strip()
+        if spec == "show":
+            if self.isVisible() and not self.isMinimized() and self.isActiveWindow():
+                if self.tray_active(): self.hide()
+                else: self.showMinimized()
+            else:
+                self.show_from_tray()
+            return
+        act, _, ch = spec.partition(":")
+        if act in ("mute", "up", "down") and ch:
+            self.channel_action_requested.emit(act, ch)
+        else:
+            log("ACTION", f"acción no válida: {spec!r}")
+
+    def _on_shortcuts_toggled(self, on: bool):
+        self._shortcuts_on = on
+        self._shortcut_channels = None
+        if not on: self.shortcuts.deactivate()
+        # al activarlos se registran en el siguiente sondeo, con la lista de canales
+
+    @pyqtSlot(object)
+    def _sync_shortcuts(self, state):
+        """Registra en KDE las acciones de cada canal (solo con los atajos
+        activados y cuando cambia la lista de canales)."""
+        if not self._shortcuts_on: return
+        chans = {sn: ci.name for sn, ci in state.channels.items()}
+        if chans == self._shortcut_channels: return
+        self._shortcut_channels = chans
+        actions = {"show": "Mostrar u ocultar KORVEX",
+                   "mute:*": "Mutear / desmutear todos los canales"}
+        for sn in state.channel_order:
+            name = chans.get(sn)
+            if not name: continue
+            actions[f"mute:{sn}"] = f"{name}: mutear / desmutear"
+            actions[f"up:{sn}"] = f"{name}: subir volumen"
+            actions[f"down:{sn}"] = f"{name}: bajar volumen"
+        self.shortcuts.sync(actions)   # si falla queda en el log; se reintenta al cambiar los canales
+
+    # ---------------- Actualizaciones ----------------
+    def _auto_check_updates(self):
+        prefs = load_ui_prefs(); prefs["last_update_check"] = time.time(); save_ui_prefs(prefs)
+        self.updater.check()
+
+    def _on_update_checked(self, info: dict):
+        self.settings_page.show_update_result(info)
+        if info.get("version"):
+            log("UPDATE", f"Versión nueva disponible: {info['version']}")
+            self.btn_update.setText(f"⬆  Actualizar a {info['version']}")
+            self.btn_update.show()
+        elif not info.get("error"):
+            self.btn_update.hide()
+
+    def _show_update_dialog(self):
+        dlg = UpdateDialog(self.updater, self)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.restart_requested.connect(self.restart_app)
+        dlg.exec()
+
+    def restart_app(self):
+        """Tras instalar una versión nueva: cerrar limpio y arrancar la nueva."""
+        self._restart_after_quit = True
+        self.quit_app()
 
     # ---------------- Bandeja del sistema (opcional) ----------------
     def _update_tray(self):
@@ -2804,10 +3802,16 @@ class MainWindow(QMainWindow):
             if not self.isVisible(): self.show_from_tray()
 
     def _sync_meters(self):
-        on = self.isVisible() and not self.isMinimized()
-        if on != self._meters_on:
-            self._meters_on = on
-            self.meters_enabled.emit(on)
+        """Solo se leen los vúmetros que se ven: los de canales en el
+        Mezclador, los de apps en Aplicaciones y ninguno con la ventana oculta."""
+        mode = "off"
+        if self.isVisible() and not self.isMinimized():
+            page = self.stack.currentWidget()
+            if page is self.channels_page: mode = "channels"
+            elif page is self.apps_page: mode = "apps"
+        if mode != self._meter_mode:
+            self._meter_mode = mode
+            self.meter_mode_changed.emit(mode)
 
     def showEvent(self, event):
         super().showEvent(event); self._sync_meters()
@@ -2864,6 +3868,8 @@ class MainWindow(QMainWindow):
         al cerrar y también desde aboutToQuit por si se sale por otro camino."""
         if getattr(self, "_shutdown_done", False): return
         self._shutdown_done = True
+        try: self.shortcuts.deactivate()   # suelta las teclas globales
+        except Exception: pass
         if self.thread.isRunning():
             # stop() corre en el hilo del worker y, al acabar, cierra ese hilo
             # (finished -> quit). Llamar a quit() aquí directamente podía cerrar
@@ -2884,15 +3890,30 @@ def _instance_socket_path() -> str:
     base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/korvex-{os.getuid()}"
     return os.path.join(base, "korvex-audio-console.sock")
 
-def _notify_running_instance() -> bool:
-    """Si ya hay una ventana abierta, le pide que se muestre y devuelve True.
-    Dos instancias a la vez se borrarían los canales la una a la otra
-    (cada una limpia al arrancar los módulos korvex_* que encuentra)."""
+def _notify_running_instance(action: str = "") -> bool:
+    """Si ya hay una KORVEX abierta, le pide que se muestre (o que haga
+    `action`, p. ej. "mute:Gaming") y devuelve True. Dos instancias a la vez
+    se borrarían los canales la una a la otra (cada una limpia al arrancar
+    los módulos korvex_* que encuentra)."""
     sock = QLocalSocket()
     sock.connectToServer(_instance_socket_path())
     if not sock.waitForConnected(500): return False
-    sock.abort()   # basta con conectar: la otra instancia se muestra al recibirla
+    if action:
+        sock.write(f"action {action}\n".encode())
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            sock.waitForDisconnected(500)
+    else:
+        sock.abort()   # basta con conectar: la otra instancia se muestra al recibirla
     return True
+
+def _arg_value(name: str) -> Optional[str]:
+    args = sys.argv[1:]
+    for i, a in enumerate(args):
+        if a == name: return args[i + 1] if i + 1 < len(args) else ""
+        if a.startswith(name + "="): return a.split("=", 1)[1]
+    return None
 
 def _other_korvex_process() -> Optional[int]:
     """PID de otra KORVEX (también versiones anteriores, que no tienen el
@@ -2937,6 +3958,13 @@ def main():
     # En Wayland el icono de la barra de tareas sale del .desktop con este nombre
     app.setDesktopFileName("korvex-audio-console")
 
+    action = _arg_value("--action")
+    if action is not None:
+        # korvex-audio-console --action mute:Gaming (para atajos de cualquier escritorio)
+        if _notify_running_instance(action.strip() or "show"):
+            sys.exit(0)
+        print("KORVEX Audio Console no está abierto.", file=sys.stderr)
+        sys.exit(1)
     if _notify_running_instance():
         log("START", "Ya hay una ventana abierta: se muestra esa")
         sys.exit(0)
@@ -2971,8 +3999,20 @@ def main():
     if server.listen(_instance_socket_path()):
         def _on_conn():
             c = server.nextPendingConnection()
-            if c: c.disconnectFromServer()
-            w.show_from_tray()
+            if c is None: return
+            buf = bytearray(); handled = []
+            def _read(): buf.extend(bytes(c.readAll()))
+            def _done():
+                if handled: return
+                handled.append(True)
+                _read()
+                msg = buf.decode(errors="replace").strip()
+                if msg.startswith("action "): w.handle_action(msg[7:].strip())
+                else: w.show_from_tray()     # abrir la app otra vez = mostrar esta
+                c.deleteLater()
+            c.readyRead.connect(_read)
+            c.disconnected.connect(_done)
+            if c.state() != QLocalSocket.LocalSocketState.ConnectedState: _done()
         server.newConnection.connect(_on_conn)
     else:
         log("START", f"instancia única no disponible: {server.errorString()}")
@@ -3013,6 +4053,12 @@ def main():
         log("STOP", "el hilo de audio no respondió; salida forzada")
         sys.stdout.flush(); sys.stderr.flush()
         os._exit(code)
+    if w._restart_after_quit and os.path.isfile("/usr/bin/korvex-audio-console"):
+        # Recién actualizada: se arranca la versión nueva en este mismo proceso
+        log("UPDATE", "Reiniciando con la versión nueva")
+        sys.stdout.flush(); sys.stderr.flush()
+        os.execv("/usr/bin/korvex-audio-console",
+                 ["korvex-audio-console"] + [a for a in sys.argv[1:] if a != "--minimized"])
     sys.exit(code)
 
 if __name__ == "__main__":
