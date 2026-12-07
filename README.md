@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.3.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.4.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -40,6 +40,7 @@ sin tocar la configuración de audio de tu sistema.
 - **Cada app a su canal** desde un desplegable, con todos sus flujos de audio agrupados en una sola fila
 - **Se recuerda la asignación**: la app vuelve a su canal cada vez que se abre
 - **Salida maestra** hacia cualquier dispositivo físico
+- **Doble salida**: suena por dos dispositivos a la vez (dos auriculares, auriculares + altavoces…), con volumen y retardo propios, y eliges qué canales van a cada uno
 - **Filtra streams internos** (loopbacks, speech-dispatcher…)
 
 </td>
@@ -78,7 +79,7 @@ sin tocar la configuración de audio de tu sistema.
 Descarga el `.deb` desde [**Releases**](../../releases/latest) e instálalo:
 
 ```bash
-sudo apt install ./korvex-audio-console_1.3.0_all.deb
+sudo apt install ./korvex-audio-console_1.4.0_all.deb
 ```
 
 Listo: aparece en el menú de aplicaciones con su icono y `apt` instala todas las dependencias.
@@ -113,7 +114,7 @@ Necesitas además `pactl` y `parec` (paquete `pulseaudio-utils` o `libpulse` seg
 git clone https://github.com/mikicolmena/KORVEX-Audio-Console.git
 cd KORVEX-Audio-Console
 ./build_deb.sh
-sudo apt install ./korvex-audio-console_1.3.0_all.deb
+sudo apt install ./korvex-audio-console_1.4.0_all.deb
 ```
 
 </details>
@@ -168,6 +169,8 @@ flowchart LR
     C0 & C1 & C2 & C3 --> M[[KORVEX Master]]
     M --> O[🎧 Tu dispositivo físico]
 ```
+
+Con la **segunda salida** activada se crea además un *KORVEX Second Mix* que va al otro dispositivo; cada canal entra en una mezcla, en la otra o en las dos (⚙️ Salida Maestra → Salida por canal). El retardo para sincronizarlas usa `pw-loopback` (solo con PipeWire).
 
 Al cerrar la app, todo vuelve a tu dispositivo original y los dispositivos virtuales se eliminan. La configuración se guarda en `~/.config/korvex-audio-console/config.json`.
 

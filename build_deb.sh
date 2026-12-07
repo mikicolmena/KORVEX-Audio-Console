@@ -144,6 +144,7 @@ Description: Virtual audio mixer for streaming on Linux
   - Per-application volume, mute and peak meter
   - Real-time peak meters
   - Optional safety volume limit
+  - Dual output with per-channel routing, volume and delay
   - Global keyboard shortcuts (KDE) and one-click updates
   - Autostart at login
   - Modern Qt6-based UI

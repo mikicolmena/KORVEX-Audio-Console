@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -622,6 +622,7 @@ def disable_autostart() -> bool:
 class ChannelInfo:
     sink_name: str; name: str; sink_index: int
     volume: int = 100; mute: bool = False; peak: float = 0.0; is_system: bool = False
+    route: str = "both"     # con segunda salida: "both", "main" o "second"
 
 @dataclass
 class ProcessInfo:
@@ -637,6 +638,9 @@ class AppState:
     channels: Dict[str, ChannelInfo] = field(default_factory=dict)
     channel_order: List[str] = field(default_factory=list)   # orden elegido (System primero)
     volume_cap: int = 0                  # tope de volumen de seguridad (0 = sin tope)
+    second_output: dict = field(default_factory=dict)   # ver AudioWorker._second_cfg
+    main_delay_ms: int = 0
+    delay_supported: bool = False        # retardo solo con PipeWire (pw-loopback)
     processes: List[ProcessInfo] = field(default_factory=list)
     physical_sinks: List[Dict[str, str]] = field(default_factory=list)
     current_output_sink: str = ""        # salida que suena AHORA
@@ -1069,6 +1073,80 @@ class PeakMeter(QWidget):
             p.drawRoundedRect(0, r.bottom() - h, r.width(), h, 3, 3)
 
 # ======================================================================
+# ENLACE CON RETARDO (pw-loopback)
+# ======================================================================
+class LoopbackProcess:
+    """Lleva el audio de un sink virtual (su monitor) a un dispositivo con un
+    retardo fijo, para sincronizar dos salidas (los auriculares Bluetooth van
+    ~150-250 ms por detrás de los de cable). module-loopback de pipewire-pulse
+    no admite retardo, así que se usa pw-loopback (solo con PipeWire)."""
+    PREFIX = "korvex_link_"
+
+    def __init__(self, which: str, source_sink: str, target: str, delay_ms: int):
+        self.name = f"{self.PREFIX}{which}"
+        self.source_sink, self.target, self.delay_ms = source_sink, target, delay_ms
+        self.proc: Optional[subprocess.Popen] = None
+        self.started_at = 0.0
+
+    def matches(self, source_sink: str, target: str, delay_ms: int) -> bool:
+        return (self.source_sink, self.target, self.delay_ms) == (source_sink, target, delay_ms)
+
+    def start(self) -> bool:
+        self.started_at = time.time()
+        # dont-reconnect: si el dispositivo desaparece, el enlace NO se va a la
+        # salida por defecto (System), lo que haría un bucle de audio
+        cap = ("{ stream.capture.sink=true node.dont-reconnect=true node.passive=true "
+               f"media.name=\"{self.name}\" }}")
+        play = f"{{ node.dont-reconnect=true media.name=\"{self.name}\" }}"
+        try:
+            self.proc = subprocess.Popen(
+                ["pw-loopback", "--name", self.name,
+                 "--delay", f"{self.delay_ms / 1000.0:.3f}",
+                 "-C", self.source_sink, "-P", self.target,
+                 "--capture-props", cap, "--playback-props", play],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            return True
+        except OSError as e:
+            log("OUTPUT", f"pw-loopback: {e}")
+            self.proc = None
+            return False
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        if self.proc is None: return
+        try:
+            self.proc.terminate()
+            try: self.proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                self.proc.kill(); self.proc.wait(timeout=1.0)
+        except Exception:
+            pass
+        self.proc = None
+
+    @classmethod
+    def kill_orphans(cls):
+        """pw-loopback de una sesión anterior que se cerró de golpe (mismo
+        usuario y misma sesión de audio)."""
+        my_rt = (os.environ.get("XDG_RUNTIME_DIR") or "").encode()
+        for d in os.listdir("/proc"):
+            if not d.isdigit(): continue
+            try:
+                if os.stat(f"/proc/{d}").st_uid != os.getuid(): continue
+                with open(f"/proc/{d}/cmdline", "rb") as f:
+                    args = f.read().split(b"\0")
+                if os.path.basename(args[0]) != b"pw-loopback": continue
+                if not any(a.startswith(cls.PREFIX.encode()) for a in args): continue
+                with open(f"/proc/{d}/environ", "rb") as f:
+                    if b"XDG_RUNTIME_DIR=" + my_rt not in f.read().split(b"\0"): continue
+                os.kill(int(d), signal.SIGTERM)
+                log("CLEANUP", f"pw-loopback huérfano {d} terminado")
+            except (OSError, ValueError):
+                continue
+
+# ======================================================================
 # AUDIO WORKER
 # ======================================================================
 class AudioWorker(QObject):
@@ -1079,7 +1157,10 @@ class AudioWorker(QObject):
     finished = pyqtSignal()
 
     MASTER_SINK_NAME = "korvex_master"
+    MASTER2_SINK_NAME = "korvex_master2"     # mezcla de la segunda salida
     CHANNEL_PREFIX = "korvex_ch_"
+    OUR_PREFIX = "korvex_"
+    ROUTES = ("both", "main", "second")
     SYSTEM_CHANNEL_VISIBLE_NAME = "System"
 
     def __init__(self, config_path: str):
@@ -1108,6 +1189,7 @@ class AudioWorker(QObject):
         self._graph_ready_at = 0.0
         self._lb_extra = ""   # argumentos extra de module-loopback (ver _detect_server)
         self._output_retry_at = 0.0
+        self._second_retry_at = 0.0
         self._meter_mode = "channels"   # qué vúmetros se leen (ver set_meter_mode)
         self._last_peaks: dict = {}
         self._peak_cache: Dict[str, float] = {}
@@ -1115,6 +1197,9 @@ class AudioWorker(QObject):
         self._peak_readers: Dict[str, PeakReader] = {}
         self._original_default_sink_name: Optional[str] = None
         self._active_output: str = ""      # dispositivo físico al que va el Master
+        self._active_second: str = ""      # dispositivo de la segunda salida (si suena)
+        self._links: Dict[str, LoopbackProcess] = {}   # enlaces con retardo
+        self._has_pw_loopback = False
         self._poll_count = 0
         self._poll_timer: Optional[QTimer] = None
         self._peak_timer: Optional[QTimer] = None
@@ -1131,6 +1216,7 @@ class AudioWorker(QObject):
             name = ""
         is_pw = "pipewire" in name.lower()
         self._lb_extra = "" if is_pw else " latency_msec=30"
+        self._has_pw_loopback = is_pw and shutil.which("pw-loopback") is not None
         log("INIT", f"Servidor de audio: {name or '?'}")
 
     @property
@@ -1265,12 +1351,11 @@ class AudioWorker(QObject):
                 real_idx = self._get_sink_index(self._original_default_sink_name or "")
                 if real_idx is None:
                     phys = [s for s in self.pulse.sink_list()
-                            if not s.name.startswith(self.CHANNEL_PREFIX)
-                            and s.name != self.MASTER_SINK_NAME]
+                            if not s.name.startswith(self.OUR_PREFIX)]
                     if phys: real_idx = phys[0].index
                 if real_idx is not None:
-                    our = {self.MASTER_SINK_NAME} | {k.split(':', 1)[1]
-                        for k in self._module_ids if k.startswith('sink:')}
+                    our = {self.MASTER_SINK_NAME, self.MASTER2_SINK_NAME} | {
+                        k.split(':', 1)[1] for k in self._module_ids if k.startswith('sink:')}
                     pend = self.config.setdefault("app_volume_restore", {})
                     for si in self.pulse.sink_input_list():
                         if self._is_our_loopback(si): continue
@@ -1284,6 +1369,7 @@ class AudioWorker(QObject):
             except Exception as e:
                 log("STOP", f"error devolviendo apps a la salida real: {e}")
             finally:
+                self._stop_links()
                 self._unload_all_tracked_modules()
                 try: self.pulse.close()
                 except Exception: pass
@@ -1350,19 +1436,19 @@ class AudioWorker(QObject):
 
     def _cleanup_ghost_modules(self):
         if not self.pulse: return
+        try: LoopbackProcess.kill_orphans()
+        except Exception as e: log("CLEANUP", f"pw-loopback: {e}")
         try:
             for mod in self.pulse.module_list():
                 args = parse_module_args(mod.argument or "")
                 name = mod.name or ""
+                ours = self.OUR_PREFIX
                 is_sink = (name == "module-null-sink" and
-                           (args.get("sink_name") == self.MASTER_SINK_NAME or
-                            args.get("sink_name", "").startswith(self.CHANNEL_PREFIX)))
+                           args.get("sink_name", "").startswith(ours))
                 is_lb = (name == "module-loopback" and (
-                    args.get("source") == f"{self.MASTER_SINK_NAME}.monitor" or
-                    (args.get("source", "").startswith(self.CHANNEL_PREFIX)
+                    (args.get("source", "").startswith(ours)
                      and args.get("source", "").endswith(".monitor")) or
-                    args.get("sink") == self.MASTER_SINK_NAME or
-                    args.get("sink", "").startswith(self.CHANNEL_PREFIX)))
+                    args.get("sink", "").startswith(ours)))
                 if is_sink or is_lb:
                     try: self.pulse.module_unload(mod.index)
                     except Exception as e: log("CLEANUP", f"módulo {mod.index}: {e}")
@@ -1410,6 +1496,7 @@ class AudioWorker(QObject):
             self._create_null_sink(self.MASTER_SINK_NAME, "KORVEX Master Mix")
         else:
             self._track_existing_sink_module(self.MASTER_SINK_NAME)
+        self._ensure_second_mix()
         sys_sink = f"{self.CHANNEL_PREFIX}system"
         if not self._sink_exists(sys_sink):
             self._create_null_sink(sys_sink, self.SYSTEM_CHANNEL_VISIBLE_NAME)
@@ -1440,6 +1527,7 @@ class AudioWorker(QObject):
             self._apply_channel_sink_state(sn)
         self._recreate_channel_loopbacks()
         self._update_output_routing()
+        self._update_second_routing()
         try:
             so = self._get_sink_by_name(sys_sink)
             if so: self.pulse.default_set(so)
@@ -1450,17 +1538,146 @@ class AudioWorker(QObject):
         self._graph_ready_at = time.time()
         self._save_config()
 
+    # ------------------------------------------------------------------
+    # SALIDAS: principal y segunda (opcional)
+    # Cada canal entra en el Master Mix (salida principal), en el Second Mix
+    # (segunda salida) o en los dos, según su "route". Cada mezcla va a su
+    # dispositivo con un loopback (o pw-loopback si lleva retardo).
+    # ------------------------------------------------------------------
+    def _second_cfg(self) -> dict:
+        sc = self.config.get("second_output")
+        sc = sc if isinstance(sc, dict) else {}
+        def num(k, d, lo, hi):
+            try: return max(lo, min(hi, int(sc.get(k, d))))
+            except (TypeError, ValueError): return d
+        return {"enabled": bool(sc.get("enabled")), "sink": str(sc.get("sink") or ""),
+                "desc": str(sc.get("desc") or ""), "volume": num("volume", 100, 0, 100),
+                "delay_ms": num("delay_ms", 0, 0, 1000)}
+
+    def _second_enabled(self) -> bool:
+        sc = self._second_cfg()
+        return sc["enabled"] and bool(sc["sink"])
+
+    def _main_delay(self) -> int:
+        try: return max(0, min(1000, int(self.config.get("main_delay_ms", 0) or 0)))
+        except (TypeError, ValueError): return 0
+
+    def _channel_route(self, sink_name: str) -> str:
+        for c in self.config.get("channels", []):
+            if c.get("sink_name") == sink_name:
+                r = c.get("route", "both")
+                return r if r in self.ROUTES else "both"
+        return "both"
+
+    def _wanted_mixes(self, sink_name: str) -> set:
+        if not self._second_enabled(): return {"master"}
+        r = self._channel_route(sink_name)
+        return {"master", "master2"} if r == "both" else ({"master"} if r == "main" else {"master2"})
+
+    def _sync_channel_links(self, only: Optional[str] = None) -> bool:
+        """Crea/quita los loopbacks canal -> mezcla según la ruta de cada canal.
+        Devuelve False si alguno que hacía falta no se pudo crear."""
+        if not self.pulse: return False
+        try: existing = {s.name for s in self.pulse.sink_list()}
+        except Exception: existing = set()
+        ok = True
+        chans = [only] if only else list(self._get_current_channels_raw().keys())
+        for sn in chans:
+            want = self._wanted_mixes(sn)
+            for mix, mix_sink in (("master", self.MASTER_SINK_NAME),
+                                  ("master2", self.MASTER2_SINK_NAME)):
+                key = f"lb:{sn}->{mix}"
+                if mix in want and mix_sink in existing:
+                    if key not in self._module_ids:
+                        if self._load_module("module-loopback",
+                                f"source={sn}.monitor sink={mix_sink} "
+                                f"source_dont_move=true sink_dont_move=true{self._lb_extra}",
+                                key) is None:
+                            ok = False
+                elif key in self._module_ids:
+                    self._unload_module(key)
+        return ok
+
     def _recreate_channel_loopbacks(self):
         if not self.pulse: return
         for k in [k for k in self._module_ids
-                  if k.startswith("lb:") and k.endswith("->master")]:
+                  if k.startswith("lb:") and (k.endswith("->master") or k.endswith("->master2"))]:
             self._unload_module(k)
-        for sink_name in self._get_current_channels_raw().keys():
-            key = f"lb:{sink_name}->master"
-            if key not in self._module_ids:
-                self._load_module("module-loopback",
-                    f"source={sink_name}.monitor sink={self.MASTER_SINK_NAME} "
-                    f"source_dont_move=true sink_dont_move=true{self._lb_extra}", key)
+        self._sync_channel_links()
+
+    def _ensure_second_mix(self):
+        """Crea (o quita) la mezcla de la segunda salida."""
+        if self._second_enabled():
+            if not self._sink_exists(self.MASTER2_SINK_NAME):
+                self._create_null_sink(self.MASTER2_SINK_NAME, "KORVEX Second Mix")
+            else:
+                self._track_existing_sink_module(self.MASTER2_SINK_NAME)
+            self._apply_second_volume()
+        else:
+            for k in [k for k in self._module_ids if k.endswith("->master2")]:
+                self._unload_module(k)
+            self._set_output_link("second", self.MASTER2_SINK_NAME, "", 0)
+            self._unload_module(f"sink:{self.MASTER2_SINK_NAME}")
+            self._active_second = ""
+
+    def _apply_second_volume(self):
+        idx = self._get_sink_index(self.MASTER2_SINK_NAME)
+        if idx is None: return
+        try:
+            info = self.pulse.sink_info(idx)
+            n = len(info.volume.values) if info.volume and info.volume.values else 2
+            self._last_sink_set[self.MASTER2_SINK_NAME] = time.time()
+            self.pulse.sink_volume_set(idx, pulsectl.PulseVolumeInfo(
+                [self._second_cfg()["volume"] / 100.0] * n))
+        except Exception as e:
+            if not _is_index_error(e): log("ERROR", f"volumen segunda salida: {e}")
+
+    def _stop_links(self):
+        for link in self._links.values(): link.stop()
+        self._links.clear()
+
+    def _set_output_link(self, which: str, mix_sink: str, target: str, delay_ms: int) -> bool:
+        """Mezcla -> dispositivo. Sin retardo: module-loopback (lo de siempre);
+        con retardo: pw-loopback. target vacío = quitar el enlace."""
+        key = "lb:master->output" if which == "main" else "lb:master2->output"
+        link = self._links.get(which)
+        if not target:
+            self._unload_module(key)
+            if link: link.stop(); self._links.pop(which, None)
+            return False
+        if delay_ms > 0 and self._has_pw_loopback:
+            self._unload_module(key)
+            if link and link.matches(mix_sink, target, delay_ms) and link.alive():
+                return True
+            if link: link.stop()
+            link = LoopbackProcess(which, mix_sink, target, delay_ms)
+            if link.start():
+                self._links[which] = link
+                return True
+            self._links.pop(which, None)
+            return False
+        if link: link.stop(); self._links.pop(which, None)
+        self._unload_module(key)
+        return self._load_module("module-loopback",
+            f"source={mix_sink}.monitor sink={target} "
+            f"source_dont_move=true sink_dont_move=true{self._lb_extra}", key) is not None
+
+    def _second_target(self, phys_names: List[str]) -> str:
+        """Dispositivo de la segunda salida si está conectado y no es el mismo
+        al que ya va la principal (sonaría todo dos veces)."""
+        if not self._second_enabled(): return ""
+        sink = self._second_cfg()["sink"]
+        return sink if sink in phys_names and sink != self._active_output else ""
+
+    def _update_second_routing(self):
+        if not self.pulse: return
+        phys = [d["name"] for d in self._get_physical_sinks_raw()]
+        target = self._second_target(phys)
+        ok = self._set_output_link("second", self.MASTER2_SINK_NAME, target,
+                                   self._second_cfg()["delay_ms"])
+        self._active_second = target if ok else ""
+        if self._second_enabled() and not target:
+            log_once("OUTPUT", f"Segunda salida '{self._second_cfg()['sink']}' no conectada")
 
     def _pick_output_target(self, physical: List[dict]) -> str:
         """La salida elegida si está conectada; si no (p. ej. auriculares
@@ -1470,6 +1687,11 @@ class AudioWorker(QObject):
         names = [d["name"] for d in physical]
         preferred = self.config.get("output_sink", "")
         if preferred in names: return preferred
+        if self._second_enabled():
+            # De respaldo nunca el de la segunda salida: sonaría todo dos veces
+            second = self._second_cfg()["sink"]
+            physical = [d for d in physical if d["name"] != second]
+            names = [d["name"] for d in physical]
         for cand in (self._active_output, self._original_default_sink_name):
             if cand and cand in names: return cand
         if not physical: return ""
@@ -1488,13 +1710,10 @@ class AudioWorker(QObject):
     def _update_output_routing(self):
         if not self.pulse: return
         target = self._pick_output_target(self._get_physical_sinks_raw())
-        self._unload_module("lb:master->output")
         self._active_output = ""
+        ok = self._set_output_link("main", self.MASTER_SINK_NAME, target, self._main_delay())
         if target:
-            mid = self._load_module("module-loopback",
-                f"source={self.MASTER_SINK_NAME}.monitor sink={target} "
-                f"source_dont_move=true sink_dont_move=true{self._lb_extra}", "lb:master->output")
-            if mid is not None:
+            if ok:
                 self._active_output = target
             if not self.config.get("output_sink"):
                 # Primera vez: se guarda como preferida. Un respaldo temporal
@@ -1559,6 +1778,7 @@ class AudioWorker(QObject):
             sn_ = (si.name or "").lower()
             an = (si.proplist.get("application.name", "") or "").lower()
             if nn.startswith("loopback-"): return True
+            if LoopbackProcess.PREFIX in nn: return True     # enlaces con retardo
             if "loopback" in nn and "output" in nn: return True
             if sn_.startswith("loopback from"): return True
             if mn.startswith("loopback from"): return True
@@ -1630,8 +1850,7 @@ class AudioWorker(QObject):
         if not self.pulse: return []
         return [{"name": s.name, "description": s.description, "rank": self._sink_rank(s)}
                 for s in (sinks if sinks is not None else self.pulse.sink_list())
-                if not s.name.startswith(self.CHANNEL_PREFIX)
-                and s.name != self.MASTER_SINK_NAME]
+                if not s.name.startswith(self.OUR_PREFIX)]
 
     # ------------------------------------------------------------------
     # MODELO DE VOLUMEN
@@ -1906,13 +2125,38 @@ class AudioWorker(QObject):
         # Salida física: seguir a la preferida cuando se conecta/desconecta
         physical = self._get_physical_sinks_raw(all_sinks_list)
         phys_names = [d["name"] for d in physical]
+        main_link = self._links.get("main")
+        link_dead = main_link is not None and not main_link.alive() and \
+            now - main_link.started_at > 5.0      # pw-loopback caído: relanzar
         if (self._pick_output_target(physical) != self._active_output
-                or (self._active_output and self._active_output not in phys_names)) \
+                or (self._active_output and self._active_output not in phys_names)
+                or link_dead) \
                 and now >= self._output_retry_at:
             self._update_output_routing()
             # Si no se pudo enrutar (p. ej. dispositivo ocupado), reintentar
             # cada 5 s en vez de en cada sondeo
             self._output_retry_at = 0.0 if self._active_output else now + 5.0
+        second_link = self._links.get("second")
+        second_dead = second_link is not None and not second_link.alive() and \
+            now - second_link.started_at > 5.0
+        if (self._second_target(phys_names) != self._active_second or second_dead) \
+                and now >= self._second_retry_at:
+            self._update_second_routing()
+            self._second_retry_at = 0.0 if self._active_second or \
+                not self._second_target(phys_names) else now + 5.0
+        if self._second_enabled():
+            m2 = all_sinks_by_name.get(self.MASTER2_SINK_NAME)
+            if m2 is not None and m2.volume:
+                # Igual que los canales: nada más crearla WirePlumber le pone el
+                # último volumen que recuerda (manda lo guardado unos segundos);
+                # después, un cambio hecho desde fuera (KDE) se adopta.
+                v = max(0, min(100, int(round(m2.volume.value_flat * 100))))
+                if v != self._second_cfg()["volume"]:
+                    if now - self._last_sink_set.get(self.MASTER2_SINK_NAME, 0.0) < 5.0:
+                        self._apply_second_volume()
+                    else:
+                        self.config.setdefault("second_output", {})["volume"] = v
+                        self._save_config()
         self._poll_count += 1
         # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
@@ -1936,6 +2180,13 @@ class AudioWorker(QObject):
 
         state.channel_order = self._channel_order(list(state.channels))
         state.volume_cap = self._volume_cap()
+        sc = self._second_cfg()
+        sc["active"] = bool(self._active_second)
+        state.second_output = sc
+        state.main_delay_ms = self._main_delay()
+        state.delay_supported = self._has_pw_loopback
+        for sn, ci in state.channels.items():
+            ci.route = self._channel_route(sn)
         state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")
@@ -2190,6 +2441,75 @@ class AudioWorker(QObject):
         res.setdefault(f"{self.CHANNEL_PREFIX}system", self.SYSTEM_CHANNEL_VISIBLE_NAME)
         return res
 
+    # ------------------------------------------------------------------
+    # Segunda salida, retardos y ruta de cada canal
+    # ------------------------------------------------------------------
+    @pyqtSlot(bool, str)
+    def set_second_output(self, enabled, sink_name):
+        if not self._check_lock(): return
+        try:
+            if sink_name and sink_name.startswith(self.OUR_PREFIX):
+                raise ValueError("No se puede usar un canal virtual como salida")
+            so = self._get_sink_by_name(sink_name) if sink_name else None
+            sc = self.config.setdefault("second_output", {})
+            sc["enabled"] = bool(enabled)
+            if sink_name:
+                sc["sink"] = sink_name
+                sc["desc"] = so.description if so else sc.get("desc", sink_name)
+            self._save_config()
+            self._ensure_second_mix()
+            self._sync_channel_links()
+            self._update_second_routing()
+            log("OUTPUT", f"Segunda salida: {'activada' if enabled else 'desactivada'}"
+                          f"{f' -> {sink_name}' if enabled and sink_name else ''}")
+        except Exception as e:
+            log("ERROR", f"set_second_output: {e}")
+            self.operation_finished.emit(False, str(e))
+        finally: self._unlock()
+
+    @pyqtSlot(int)
+    def set_second_volume(self, volume):
+        if not self._try_lock(timeout=1.0): return
+        try:
+            self.config.setdefault("second_output", {})["volume"] = max(0, min(100, int(volume)))
+            self._save_config()
+            if self._second_enabled(): self._apply_second_volume()
+        except Exception as e:
+            log("ERROR", f"set_second_volume: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(str, int)
+    def set_output_delay(self, which, ms):
+        """Retardo (ms) de la salida "main" o "second" para sincronizarlas."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            ms = max(0, min(1000, int(ms)))
+            if which == "main":
+                self.config["main_delay_ms"] = ms
+                self._save_config()
+                self._update_output_routing()
+            elif which == "second":
+                self.config.setdefault("second_output", {})["delay_ms"] = ms
+                self._save_config()
+                self._update_second_routing()
+        except Exception as e:
+            log("ERROR", f"set_output_delay: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(str, str)
+    def set_channel_route(self, sink_name, route):
+        if route not in self.ROUTES: return
+        if not self._try_lock(timeout=2.0): return
+        try:
+            for c in self.config.get("channels", []):
+                if c.get("sink_name") == sink_name:
+                    c["route"] = route; break
+            self._save_config()
+            self._sync_channel_links(only=sink_name)
+        except Exception as e:
+            log("ERROR", f"set_channel_route: {e}")
+        finally: self._unlock()
+
     @pyqtSlot(str, str)
     def move_app(self, app_key, target_sink_name):
         """Mueve TODOS los flujos de una app al canal y recuerda la asignación."""
@@ -2231,12 +2551,9 @@ class AudioWorker(QObject):
                 sn = f"{b}_{i}"
             mid = self._create_null_sink(sn, visible_name)
             if mid is None: raise RuntimeError("No se pudo crear sink")
-            key = f"lb:{sn}->master"
-            lb = self._load_module("module-loopback",
-                f"source={sn}.monitor sink={self.MASTER_SINK_NAME} "
-                f"source_dont_move=true sink_dont_move=true{self._lb_extra}", key)
-            if lb is None:
-                self._unload_module(f"sink:{sn}")
+            if not self._sync_channel_links(only=sn):
+                for k in (f"lb:{sn}->master", f"lb:{sn}->master2", f"sink:{sn}"):
+                    self._unload_module(k)
                 raise RuntimeError("No se pudo crear loopback")
             self.config.setdefault("channels", []).append(
                 {"name": visible_name, "sink_name": sn})
@@ -2281,6 +2598,7 @@ class AudioWorker(QObject):
                     del self._auto_moved_sis[k]
             self._stop_peak_reader(sink_name)
             self._unload_module(f"lb:{sink_name}->master")
+            self._unload_module(f"lb:{sink_name}->master2")
             self._unload_module(f"sink:{sink_name}")
             self.config["channels"] = [c for c in self.config.get("channels", [])
                                        if c.get("sink_name") != sink_name]
@@ -2335,21 +2653,19 @@ class AudioWorker(QObject):
         if f"sink:{sink_name}" not in self._module_ids:
             self._track_existing_sink_module(sink_name)
         self._stop_peak_reader(sink_name)
-        self._unload_module(f"lb:{sink_name}->master")
+        links = (f"lb:{sink_name}->master", f"lb:{sink_name}->master2")
+        for k in links: self._unload_module(k)
         self._unload_module(f"sink:{sink_name}")
         self._sink_name_to_index.pop(sink_name, None)
 
         def build(desc):
             if self._create_null_sink(sink_name, desc) is None: return False
-            lb = self._load_module("module-loopback",
-                f"source={sink_name}.monitor sink={self.MASTER_SINK_NAME} "
-                f"source_dont_move=true sink_dont_move=true{self._lb_extra}", f"lb:{sink_name}->master")
-            return lb is not None
+            return self._sync_channel_links(only=sink_name)
 
         ok = build(new_desc)
         if not ok:
             # Deshacer: volver a dejar el canal como estaba
-            self._unload_module(f"lb:{sink_name}->master")
+            for k in links: self._unload_module(k)
             self._unload_module(f"sink:{sink_name}")
             build(old_desc)
         self._sink_name_to_index.pop(sink_name, None)
@@ -2368,7 +2684,7 @@ class AudioWorker(QObject):
     def set_output_sink(self, sink_name):
         if not self._check_lock(): return
         try:
-            if sink_name.startswith(self.CHANNEL_PREFIX) or sink_name == self.MASTER_SINK_NAME:
+            if sink_name.startswith(self.OUR_PREFIX):
                 raise ValueError("No se puede enrutar a canal virtual")
             if not self._sink_exists(sink_name):
                 raise ValueError("Sink no existe")
@@ -2458,8 +2774,10 @@ class ChannelStrip(QFrame):
             header.addWidget(self.lbl_name, 1)
         root.addWidget(header_wrap)
 
-        line = QFrame(); line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet(f"background-color: {BORDER};"); line.setFixedHeight(1)
+        # Sin forma HLine: esa la pinta el estilo con el color del texto (salía
+        # blanca); así se ve el gris de los bordes
+        line = QFrame(); line.setFrameShape(QFrame.Shape.NoFrame)
+        line.setStyleSheet(f"background-color: {BORDER}; border: none;"); line.setFixedHeight(1)
         root.addWidget(line)
 
         fader_area = QWidget(); fader_area.setObjectName("FaderContainer")
@@ -3238,16 +3556,70 @@ class AppsPage(QWidget):
 # ======================================================================
 # OUTPUT PAGE
 # ======================================================================
+class LabeledSlider(QWidget):
+    """Fila «Etiqueta ━━━●━━ 80 %» que avisa al soltar (no en cada píxel)."""
+    committed = pyqtSignal(int)
+
+    def __init__(self, label: str, lo: int, hi: int, step: int, unit: str):
+        super().__init__()
+        self._step, self._unit = step, unit
+        self._last_user = 0.0
+        self.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(12)
+        lbl = QLabel(label); lbl.setObjectName("SettingHint"); lbl.setFixedWidth(70)
+        self.slider = no_wheel(QSlider(Qt.Orientation.Horizontal))
+        self.slider.setObjectName("AppFader")
+        self.slider.setRange(lo // step, hi // step); self.slider.setMaximumWidth(340)
+        self.value_lbl = QLabel(""); self.value_lbl.setObjectName("AppVolValue")
+        self.value_lbl.setFixedWidth(60)
+        row.addWidget(lbl); row.addWidget(self.slider, 1); row.addWidget(self.value_lbl)
+        row.addStretch()
+        self.slider.valueChanged.connect(self._on_changed)
+        self.slider.sliderReleased.connect(self._commit)
+
+    def _on_changed(self, v):
+        self._last_user = time.time()
+        self.value_lbl.setText(f"{v * self._step} {self._unit}")
+        if not self.slider.isSliderDown(): self._commit()
+
+    def _commit(self):
+        self._last_user = time.time()
+        self.committed.emit(self.slider.value() * self._step)
+
+    def set_value(self, value: int):
+        if self.slider.isSliderDown() or time.time() - self._last_user < 1.5: return
+        v = value // self._step
+        if v != self.slider.value():
+            self.slider.blockSignals(True); self.slider.setValue(v); self.slider.blockSignals(False)
+        self.value_lbl.setText(f"{v * self._step} {self._unit}")
+
+
 class OutputPage(QWidget):
     set_output_requested = pyqtSignal(str)
+    second_output_requested = pyqtSignal(bool, str)
+    second_volume_requested = pyqtSignal(int)
+    delay_requested = pyqtSignal(str, int)          # ("main"|"second", ms)
+    route_requested = pyqtSignal(str, str)          # (sink del canal, ruta)
+    ROUTE_LABELS = (("both", "Las dos salidas"), ("main", "Solo la principal"),
+                    ("second", "Solo la segunda"))
+
     def __init__(self, worker):
         super().__init__()
         self.worker = worker
-        l = QVBoxLayout(self); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(24)
+        self._route_combos: Dict[str, QComboBox] = {}
+        self._route_rows: Dict[str, QWidget] = {}
+        outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
+        l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
         t = QLabel("Salida Maestra (Hardware)"); t.setObjectName("PageTitle"); l.addWidget(t)
         s = QLabel("Selecciona el dispositivo físico. Solo hay que configurarlo una vez.")
         s.setObjectName("SubTitle"); s.setWordWrap(True); l.addWidget(s)
+
+        # ---- Salida principal ----
         self.combo = no_wheel(QComboBox()); self.combo.setFixedHeight(46)
         self.combo.setStyleSheet(
             f"font-size: 11pt; font-weight: bold; background-color: {PANEL_BG};")
@@ -3259,27 +3631,85 @@ class OutputPage(QWidget):
         self.lbl_fallback.setObjectName("DangerWarn"); self.lbl_fallback.setWordWrap(True)
         self.lbl_fallback.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_fallback.hide(); l.addWidget(self.lbl_fallback)
+        self.main_delay = LabeledSlider("Retardo", 0, 500, 10, "ms")
+        self.main_delay.committed.connect(lambda ms: self.delay_requested.emit("main", ms))
+        l.addWidget(self.main_delay)
+
+        # ---- Segunda salida ----
+        card = QFrame(); card.setObjectName("ChannelStrip")
+        cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(10)
+        lbl = QLabel("Segunda salida"); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
+        hint = QLabel("Saca el sonido por dos dispositivos a la vez (p. ej. dos auriculares, o "
+                      "auriculares y altavoces). Abajo eliges qué canales van a cada uno.")
+        hint.setObjectName("SettingHint"); hint.setWordWrap(True); cl.addWidget(hint)
+        self.chk_second = QCheckBox("Activar la segunda salida")
+        self.chk_second.toggled.connect(self._on_second_toggled)
+        cl.addWidget(self.chk_second)
+        self.second_box = QWidget(); self.second_box.setStyleSheet("background: transparent;")
+        sb = QVBoxLayout(self.second_box); sb.setContentsMargins(0, 4, 0, 0); sb.setSpacing(10)
+        self.combo2 = no_wheel(QComboBox()); self.combo2.setFixedHeight(40)
+        self.combo2.activated.connect(self._on_second_device)
+        sb.addWidget(self.combo2)
+        self.second_volume = LabeledSlider("Volumen", 0, 100, 1, "%")
+        self.second_volume.committed.connect(self.second_volume_requested)
+        sb.addWidget(self.second_volume)
+        self.second_delay = LabeledSlider("Retardo", 0, 500, 10, "ms")
+        self.second_delay.committed.connect(lambda ms: self.delay_requested.emit("second", ms))
+        sb.addWidget(self.second_delay)
+        self.lbl_delay_hint = QLabel(
+            "Si una salida suena por detrás de la otra (los Bluetooth suelen ir unos 200 ms "
+            "tarde), dale retardo a la que va adelantada hasta que suenen a la vez.")
+        self.lbl_delay_hint.setObjectName("SettingHint"); self.lbl_delay_hint.setWordWrap(True)
+        sb.addWidget(self.lbl_delay_hint)
+        self.lbl_second_warn = QLabel(); self.lbl_second_warn.setObjectName("DangerWarn")
+        self.lbl_second_warn.setWordWrap(True); self.lbl_second_warn.setTextFormat(Qt.TextFormat.PlainText)
+        self.lbl_second_warn.hide(); sb.addWidget(self.lbl_second_warn)
+        cl.addWidget(self.second_box)
+        l.addWidget(card)
+
+        # ---- Salida por canal ----
+        self.routes_card = QFrame(); self.routes_card.setObjectName("ChannelStrip")
+        rl = QVBoxLayout(self.routes_card); rl.setContentsMargins(24, 20, 24, 20); rl.setSpacing(10)
+        lbl = QLabel("Salida por canal"); lbl.setObjectName("SettingLabel"); rl.addWidget(lbl)
+        h = QLabel("Por ejemplo: la música solo por los altavoces y el juego y Discord por "
+                   "los auriculares. «KORVEX Master Mix» (lo que captura OBS) lleva lo que "
+                   "va a la salida principal.")
+        h.setObjectName("SettingHint"); h.setWordWrap(True); rl.addWidget(h)
+        self.routes_layout = QVBoxLayout(); self.routes_layout.setSpacing(8)
+        rl.addLayout(self.routes_layout)
+        l.addWidget(self.routes_card)
+
         info = QFrame(); info.setObjectName("ChannelStrip")
         il = QVBoxLayout(info); il.setContentsMargins(24, 20, 24, 20)
         lab = QLabel("ℹ️  Asigna cada app a un canal desde la pestaña Aplicaciones.")
         lab.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10pt; line-height: 1.4;")
         lab.setWordWrap(True); il.addWidget(lab)
-        l.addWidget(info); l.addStretch()
+        l.addWidget(info)
+        self._second_ui(False, False)
+
+    def _second_ui(self, enabled: bool, delay_supported: bool):
+        self.second_box.setVisible(enabled)
+        self.routes_card.setVisible(enabled)
+        self.main_delay.setVisible(enabled and delay_supported)
+        self.second_delay.setVisible(delay_supported)
+        self.lbl_delay_hint.setVisible(delay_supported)
+
+    @staticmethod
+    def _fill(combo: QComboBox, items: list):
+        current = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
+        if items != current:
+            combo.clear()
+            for desc, name in items: combo.addItem(desc, name)
 
     @pyqtSlot(object)
     def on_state_updated(self, state):
         # Solo se reconstruye si cambia la lista de dispositivos: rehacerla cada
         # 250 ms cerraba/reiniciaba el desplegable mientras lo tenías abierto.
         items = [(s["description"], s["name"]) for s in state.physical_sinks]
-        current_items = [(self.combo.itemText(i), self.combo.itemData(i))
-                         for i in range(self.combo.count())]
         if not self.combo.view().isVisible():
             self.combo.blockSignals(True)
             cd = self.combo.currentData()
-            if items != current_items:
-                self.combo.clear()
-                for desc, name in items:
-                    self.combo.addItem(desc, name)
+            self._fill(self.combo, items)
             idx = self.combo.findData(state.current_output_sink)
             if idx < 0 and cd: idx = self.combo.findData(cd)
             if idx < 0 and self.combo.count() > 0: idx = 0
@@ -3301,8 +3731,90 @@ class OutputPage(QWidget):
         else:
             self.lbl_fallback.hide()
 
+        sc = state.second_output or {}
+        enabled = bool(sc.get("enabled"))
+        if self.chk_second.isChecked() != enabled:
+            self.chk_second.blockSignals(True); self.chk_second.setChecked(enabled)
+            self.chk_second.blockSignals(False)
+        self._second_ui(enabled, state.delay_supported)
+        self.main_delay.set_value(state.main_delay_ms)
+        if not enabled: return
+        # Segunda salida: cualquier dispositivo menos el principal
+        main = state.preferred_output_sink or state.current_output_sink
+        items2 = [(d, n) for d, n in items if n != main]
+        sink2 = sc.get("sink", "")
+        if sink2 and sink2 not in [n for _, n in items2]:
+            items2.append((f"{sc.get('desc') or sink2} (no conectada)", sink2))
+        if not self.combo2.view().isVisible():
+            self.combo2.blockSignals(True)
+            self._fill(self.combo2, items2)
+            idx = self.combo2.findData(sink2)
+            if idx >= 0 and idx != self.combo2.currentIndex(): self.combo2.setCurrentIndex(idx)
+            self.combo2.blockSignals(False)
+        self.second_volume.set_value(sc.get("volume", 100))
+        self.second_delay.set_value(sc.get("delay_ms", 0))
+        if not sink2:
+            self.lbl_second_warn.setText("Elige el dispositivo de la segunda salida.")
+            self.lbl_second_warn.show()
+        elif not sc.get("active"):
+            self.lbl_second_warn.setText(
+                "⚠️  La segunda salida no está conectada"
+                + (" (o es la misma que la principal)." if sink2 == state.current_output_sink else ".")
+                + " Sonará en cuanto lo esté.")
+            self.lbl_second_warn.show()
+        else:
+            self.lbl_second_warn.hide()
+        self._update_routes(state)
+
+    def _update_routes(self, state):
+        order = [sn for sn in state.channel_order if sn in state.channels]
+        for sn in [sn for sn in self._route_rows if sn not in order]:
+            w = self._route_rows.pop(sn); self._route_combos.pop(sn, None)
+            w.setParent(None); w.deleteLater()
+        for pos, sn in enumerate(order):
+            ci = state.channels[sn]
+            row = self._route_rows.get(sn)
+            if row is None:
+                row = QWidget(); row.setStyleSheet("background: transparent;")
+                hl = QHBoxLayout(row); hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(12)
+                name = QLabel(); name.setTextFormat(Qt.TextFormat.PlainText)
+                name.setFixedWidth(160); name.setObjectName("RouteName")
+                combo = no_wheel(QComboBox()); combo.setFixedWidth(240)
+                for key, text in self.ROUTE_LABELS: combo.addItem(text, key)
+                combo.setProperty("sink", sn)
+                combo.activated.connect(self._on_route)
+                hl.addWidget(name); hl.addWidget(combo); hl.addStretch()
+                self._route_rows[sn] = row; self._route_combos[sn] = combo
+            if self.routes_layout.indexOf(row) != pos:
+                self.routes_layout.removeWidget(row); self.routes_layout.insertWidget(pos, row)
+            name = row.findChild(QLabel, "RouteName")
+            if name.text() != ci.name: name.setText(ci.name)
+            combo = self._route_combos[sn]
+            if not combo.view().isVisible():
+                idx = combo.findData(ci.route)
+                if idx >= 0 and idx != combo.currentIndex():
+                    combo.blockSignals(True); combo.setCurrentIndex(idx); combo.blockSignals(False)
+
     def _on_change(self, idx):
         if idx >= 0: self.set_output_requested.emit(self.combo.itemData(idx))
+
+    def _on_second_toggled(self, on: bool):
+        sink = self.combo2.currentData() or ""
+        if on and not sink:
+            # Primera vez: la primera salida que no sea la principal
+            main = self.combo.currentData()
+            sink = next((self.combo.itemData(i) for i in range(self.combo.count())
+                         if self.combo.itemData(i) != main), "")
+        self._second_ui(on, self.second_delay.isVisible() or self.main_delay.isVisible())
+        self.second_output_requested.emit(on, sink)
+
+    def _on_second_device(self, idx):
+        if idx >= 0: self.second_output_requested.emit(True, self.combo2.itemData(idx))
+
+    def _on_route(self, idx):
+        combo = self.sender()
+        if combo is not None and idx >= 0:
+            self.route_requested.emit(combo.property("sink"), combo.itemData(idx))
 
 # ======================================================================
 # SETTINGS PAGE
@@ -3708,6 +4220,10 @@ class MainWindow(QMainWindow):
         self.channels_page.add_channel_requested.connect(self.worker.add_channel)
         self.channels_page.reorder_requested.connect(self.worker.reorder_channels)
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
+        self.output_page.second_output_requested.connect(self.worker.set_second_output)
+        self.output_page.second_volume_requested.connect(self.worker.set_second_volume)
+        self.output_page.delay_requested.connect(self.worker.set_output_delay)
+        self.output_page.route_requested.connect(self.worker.set_channel_route)
         self.thread.started.connect(self.worker.start)
         self.thread.start()
         self._update_tray()
