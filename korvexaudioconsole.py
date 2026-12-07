@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.5.3"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -471,9 +471,16 @@ class UpdateChecker(QObject):
         super().__init__(parent)
         from PyQt6.QtNetwork import QNetworkAccessManager
         self._nam = QNetworkAccessManager(self)
-        self._reply = None
+        # Búsqueda y descarga van por separado: antes compartían variable y, si
+        # coincidían, la búsqueda procesaba la descarga a medias
+        self._check_reply = None
+        self._dl_reply = None
         self._proc = None
         self.latest: dict = {}
+
+    def busy(self) -> bool:
+        """Descargando o instalando."""
+        return self._dl_reply is not None or self._proc is not None
 
     def _request(self, url: str):
         from PyQt6.QtNetwork import QNetworkRequest
@@ -484,12 +491,13 @@ class UpdateChecker(QObject):
         return req
 
     def check(self):
-        if self._reply is not None: return
-        self._reply = self._nam.get(self._request(self.API_URL))
-        self._reply.finished.connect(self._on_checked)
+        if self._check_reply is not None: return
+        self._check_reply = self._nam.get(self._request(self.API_URL))
+        self._check_reply.finished.connect(self._on_checked)
 
     def _on_checked(self):
-        reply, self._reply = self._reply, None
+        reply, self._check_reply = self._check_reply, None
+        if reply is None: return
         reply.deleteLater()
         from PyQt6.QtNetwork import QNetworkReply
         if reply.error() != QNetworkReply.NetworkError.NoError:
@@ -508,31 +516,33 @@ class UpdateChecker(QObject):
                 dg = str(deb.get("digest") or "")
                 info["sha256"] = dg.split(":", 1)[1].lower() if dg.startswith("sha256:") else ""
             if version_tuple(info["version"]) > version_tuple(APP_VERSION):
-                self.latest = info
+                if not self.busy(): self.latest = info   # no cambiar lo que se instala
                 self.checked.emit(info)
             else:
-                self.latest = {}
+                if not self.busy(): self.latest = {}
                 self.checked.emit({})
         except Exception as e:
             self.checked.emit({"error": f"respuesta no válida: {e}"})
 
     # ---------------- Descarga + instalación ----------------
     def install(self):
+        if self.busy(): return
         info = self.latest
         if not info.get("deb_url"):
             self.install_finished.emit(False, "Esta versión no tiene paquete .deb"); return
         if not re.fullmatch(r"[\w.+-]+\.deb", info.get("deb_name", "")):
             self.install_finished.emit(False, "Nombre de paquete no válido"); return
         self.progress.emit("Descargando…")
-        self._reply = self._nam.get(self._request(info["deb_url"]))
-        self._reply.downloadProgress.connect(self._on_dl_progress)
-        self._reply.finished.connect(self._on_downloaded)
+        self._dl_reply = self._nam.get(self._request(info["deb_url"]))
+        self._dl_reply.downloadProgress.connect(self._on_dl_progress)
+        self._dl_reply.finished.connect(self._on_downloaded)
 
     def _on_dl_progress(self, got, total):
         if total > 0: self.progress.emit(f"Descargando… {int(got * 100 / total)} %")
 
     def _on_downloaded(self):
-        reply, self._reply = self._reply, None
+        reply, self._dl_reply = self._dl_reply, None
+        if reply is None: return
         reply.deleteLater()
         from PyQt6.QtNetwork import QNetworkReply
         if reply.error() != QNetworkReply.NetworkError.NoError:
@@ -663,8 +673,12 @@ class AppState:
 # UTILIDADES
 # ======================================================================
 def slugify(text: str) -> str:
-    text = text.strip().lower()
-    text = re.sub(r'[^\w\s-]', '', text, flags=re.UNICODE)
+    # Solo ASCII: PulseAudio clásico no acepta "korvex_ch_música" como nombre de
+    # sink ("Música" -> "musica"). Los canales ya creados guardan su sink_name.
+    import unicodedata
+    text = unicodedata.normalize("NFKD", text.strip().lower())
+    text = text.encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r'[^\w\s-]', '', text, flags=re.ASCII)
     return re.sub(r'[-\s]+', '_', text)[:40] or "canal"
 
 def sanitize_channel_name(name: str) -> str:
@@ -1243,7 +1257,11 @@ class AppResolver:
                     ppid = next((int(l.split()[1]) for l in f if l.startswith("PPid:")), 0)
             except (OSError, ValueError):
                 return {}
-            if ppid <= 1 or os.stat(f"/proc/{ppid}").st_uid != os.getuid(): return {}
+            try:
+                # (el padre puede haber terminado justo ahora)
+                if ppid <= 1 or os.stat(f"/proc/{ppid}").st_uid != os.getuid(): return {}
+            except OSError:
+                return {}
             pid = ppid
         return {}
 
@@ -1484,9 +1502,14 @@ def ladspa_dirs() -> List[str]:
     return dirs + ["/usr/lib/ladspa", "/usr/lib/x86_64-linux-gnu/ladspa",
                    "/usr/lib64/ladspa", "/usr/local/lib/ladspa"]
 
+_rubberband_cache = [0.0, False]
 def rubberband_available() -> bool:
-    """Plugin del cambio de tono (paquete rubberband-ladspa)."""
-    return any(os.path.isfile(os.path.join(d, "ladspa-rubberband.so")) for d in ladspa_dirs())
+    """Plugin del cambio de tono (paquete rubberband-ladspa). Se vuelve a
+    mirar cada 30 s, por si se instala con la app abierta."""
+    if time.time() - _rubberband_cache[0] > 30:
+        _rubberband_cache[:] = [time.time(), any(
+            os.path.isfile(os.path.join(d, "ladspa-rubberband.so")) for d in ladspa_dirs())]
+    return _rubberband_cache[1]
 
 def eq_is_flat(eq) -> bool:
     return not eq or all(abs(float(g)) < 0.05 for g in eq)
@@ -1696,7 +1719,6 @@ class AudioWorker(QObject):
         # principio y la línea anterior lo machacaba: los volúmenes y mutes
         # guardados nunca se restauraban (todo volvía al 100 % al reiniciar).
         self.config = self._load_config()
-        self._auto_moved_sis: Dict[int, str] = {}
         self._move_attempts: Dict[int, tuple] = {}   # si -> (intentos, último)
         self._resolver = AppResolver()
         self._volume_checked: set = set()   # flujos ya revisados por _restore_app_volumes
@@ -1721,7 +1743,7 @@ class AudioWorker(QObject):
         self._duck_last_voice = 0.0
         self._duck_timer: Optional[QTimer] = None
         self._has_pw_loopback = False
-        self._poll_count = 0
+        self._has_fx = False
         self._poll_timer: Optional[QTimer] = None
         self._peak_timer: Optional[QTimer] = None
         log("INIT", f"pw-metadata={_HAS_PW_METADATA} pactl={_HAS_PACTL} "
@@ -1738,6 +1760,9 @@ class AudioWorker(QObject):
         is_pw = "pipewire" in name.lower()
         self._lb_extra = "" if is_pw else " latency_msec=30"
         self._has_pw_loopback = is_pw and shutil.which("pw-loopback") is not None
+        # Se mira una vez por conexión (antes, varias veces en cada sondeo)
+        self._has_fx = self._has_pw_loopback and shutil.which("pipewire") is not None \
+            and shutil.which("pw-cli") is not None
         log("INIT", f"Servidor de audio: {name or '?'}")
 
     @property
@@ -1909,6 +1934,11 @@ class AudioWorker(QObject):
                 try: self.pulse.close()
                 except Exception: pass
                 self.pulse = None
+        else:
+            # Sin conexión (p. ej. cerrando a mitad de una reconexión): los
+            # pw-loopback y filtros son procesos aparte y seguirían vivos
+            self._stop_links()
+            self._stop_fx()
         self._flush_config()
         if acquired: self._ops_lock.release()
         self.finished.emit()
@@ -1986,6 +2016,7 @@ class AudioWorker(QObject):
                 is_lb = (name == "module-loopback" and (
                     (args.get("source", "").startswith(ours)
                      and args.get("source", "").endswith(".monitor")) or
+                    args.get("source", "") == self.MIC_SOURCE or      # «Oírme»
                     args.get("sink", "").startswith(ours)))
                 if is_sink or is_lb:
                     try: self.pulse.module_unload(mod.index)
@@ -2158,8 +2189,7 @@ class AudioWorker(QObject):
 
     def _fx_supported(self) -> bool:
         """Los filtros (EQ, micro) necesitan PipeWire con sus herramientas."""
-        return self._has_pw_loopback and shutil.which("pipewire") is not None \
-            and shutil.which("pw-cli") is not None
+        return self._has_fx
 
     def _stop_fx(self, prefix: str = ""):
         for k in [k for k in self._fx if k.startswith(prefix)]:
@@ -2536,7 +2566,13 @@ class AudioWorker(QObject):
         try:
             if not self.pulse: raise PulseError("No connection")
             self.state_updated.emit(self._collect_state())
-        except (PulseError, ConnectionResetError, OSError, BrokenPipeError) as e:
+        except (PulseError, OSError) as e:
+            # Un OSError cualquiera (p. ej. un proceso de /proc que acaba de
+            # terminar) no es una desconexión: reconstruir el grafo cortaría el
+            # audio. Solo se reconecta si el servidor no responde de verdad.
+            if not isinstance(e, PulseError) and self._pulse_alive():
+                log_once("POLL", f"{type(e).__name__}: {e}")
+                return
             self._ops_lock.release(); released = True
             self._handle_pulse_disconnect(); return
         except Exception as e:
@@ -2545,6 +2581,13 @@ class AudioWorker(QObject):
             if not released:
                 try: self._ops_lock.release()
                 except Exception: pass
+
+    def _pulse_alive(self) -> bool:
+        if not self.pulse: return False
+        try:
+            self.pulse.server_info(); return True
+        except Exception:
+            return False
 
     def _handle_pulse_disconnect(self):
         if self._reconnecting or self._stopping: return
@@ -2560,7 +2603,7 @@ class AudioWorker(QObject):
         # Los índices de sinks/flujos no sobreviven a un reinicio del servidor:
         # si se conservan, un flujo nuevo con un índice reutilizado heredaría el
         # estado de otro (p. ej. no se le aplicaría el volumen del canal).
-        self._sink_name_to_index.clear(); self._auto_moved_sis.clear()
+        self._sink_name_to_index.clear()
         self._volume_checked.clear(); self._move_attempts.clear()
         self._mic_monitor_target = ""; self._mic_set_at = 0.0
         self._last_peaks = {}
@@ -2613,9 +2656,8 @@ class AudioWorker(QObject):
 
         sink_inputs = self.pulse.sink_input_list()
         current_si_idx = {si.index for si in sink_inputs}
-        for d in (self._auto_moved_sis, self._move_attempts):
-            for k in list(d.keys()):
-                if k not in current_si_idx: del d[k]
+        for k in [k for k in self._move_attempts if k not in current_si_idx]:
+            del self._move_attempts[k]
 
         for sn in raw.keys():
             self._start_peak_reader(sn)   # arranca o relanza si parec murió
@@ -2685,7 +2727,6 @@ class AudioWorker(QObject):
                     if not _is_index_error(e): log_once("VOLUME", f"{ident.key}: {e}")
             if target_sink_name:
                 if ch_sink == target_sink_name:
-                    self._auto_moved_sis[si.index] = target_sink_name
                     self._move_attempts.pop(si.index, None)
                 else:
                     # Se reintenta si algo (WirePlumber, el propio juego) lo saca
@@ -2693,8 +2734,7 @@ class AudioWorker(QObject):
                     tries, last = self._move_attempts.get(si.index, (0, 0.0))
                     if tries < 5 and now - last >= 1.5 * tries:
                         self._move_attempts[si.index] = (tries + 1, now)
-                        if self._move_stream(si.index, target_sink_name):
-                            self._auto_moved_sis[si.index] = target_sink_name
+                        self._move_stream(si.index, target_sink_name)
                         if tries + 1 == 5:
                             log("MOVE", f"{ident.name}: no se queda en {target_sink_name}; "
                                         "otro programa lo está moviendo")
@@ -2759,7 +2799,6 @@ class AudioWorker(QObject):
         state.ducking = self._duck_cfg()
         state.fx_supported = self._fx_supported()
         state.pitch_supported = rubberband_available()
-        self._poll_count += 1
         # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
         # sin pasar por su canal (sin su volumen) hasta devolverlo a System.
@@ -3329,16 +3368,13 @@ class AudioWorker(QObject):
             raw = self._get_current_channels_raw()
             target_info = raw.get(target_sink_name)
             if not target_info: return
-            moved = 0
             for si in self.pulse.sink_input_list():
                 if self._is_our_loopback(si) or self._should_ignore_sink_input(si):
                     continue
                 if self._resolver.resolve(si).key != app_key:
                     continue
                 self._move_attempts.pop(si.index, None)
-                if self._move_stream(si.index, target_sink_name):
-                    self._auto_moved_sis[si.index] = target_sink_name
-                    moved += 1
+                self._move_stream(si.index, target_sink_name)
             self.config.setdefault("assignments", {})[app_key] = target_info["description"]
             self._save_config()
         except Exception as e:
@@ -3404,9 +3440,6 @@ class AudioWorker(QObject):
             for b, c in list(self.config.get("assignments", {}).items()):
                 if c == dead_name:
                     self.config["assignments"][b] = self.SYSTEM_CHANNEL_VISIBLE_NAME
-            for k in list(self._auto_moved_sis.keys()):
-                if self._auto_moved_sis[k] == sink_name:
-                    del self._auto_moved_sis[k]
             self._stop_peak_reader(sink_name)
             self._unload_module(f"lb:{sink_name}->master")
             self._unload_module(f"lb:{sink_name}->master2")
@@ -3487,8 +3520,7 @@ class AudioWorker(QObject):
         self._channel_volumes.setdefault(sink_name, 100)
         self._apply_channel_sink_state(sink_name)
         for si_idx in streams:
-            if self._move_stream(si_idx, sink_name):
-                self._auto_moved_sis[si_idx] = sink_name
+            self._move_stream(si_idx, sink_name)
         self._start_peak_reader(sink_name)
         if not ok:
             raise RuntimeError("No se pudo recrear el canal con el nuevo nombre")
@@ -3776,8 +3808,8 @@ class DeleteConfirmDialog(QDialog):
         title = QLabel(f"<b>¿Borrar el canal «{safe}»?</b>")
         title.setStyleSheet(f"color: {TEXT_MAIN}; font-size: 12pt;")
         title.setWordWrap(True); l.addWidget(title)
-        warn = QLabel(f"Todas las aplicaciones asignadas a este canal se moverán "
-                      f"a <b>System</b>. Esta acción no se puede deshacer.")
+        warn = QLabel("Todas las aplicaciones asignadas a este canal se moverán "
+                      "a <b>System</b>. Esta acción no se puede deshacer.")
         warn.setObjectName("DangerWarn"); warn.setWordWrap(True); l.addWidget(warn)
         help_lbl = QLabel(f"Escribe «<b>{safe}</b>» para confirmar:")
         help_lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10pt;")
@@ -4368,7 +4400,10 @@ class ProcessTable(QTableWidget):
             if it is not None:
                 key = it.data(Qt.ItemDataRole.UserRole)
                 if key is not None: self.rows_map[key] = r
-        ch_map = {sn: ci.name for sn, ci in state.channels.items()}
+        # En el mismo orden que el Mezclador
+        order = [sn for sn in state.channel_order if sn in state.channels]
+        order += [sn for sn in state.channels if sn not in order]
+        ch_map = {sn: state.channels[sn].name for sn in order}
         for proc in state.processes:
             row = self.rows_map.get(proc.app_key)
             if row is None:
@@ -4668,6 +4703,7 @@ class OutputPage(QWidget):
         self._second_ui(False, False)
 
     def _second_ui(self, enabled: bool, delay_supported: bool):
+        self._delay_supported = delay_supported
         self.second_box.setVisible(enabled)
         self.routes_card.setVisible(enabled)
         self.main_delay.setVisible(enabled and delay_supported)
@@ -4785,7 +4821,9 @@ class OutputPage(QWidget):
             main = self.combo.currentData()
             sink = next((self.combo.itemData(i) for i in range(self.combo.count())
                          if self.combo.itemData(i) != main), "")
-        self._second_ui(on, self.second_delay.isVisible() or self.main_delay.isVisible())
+        # (no preguntar isVisible(): con la caja oculta siempre da False y los
+        # retardos desaparecían un instante)
+        self._second_ui(on, getattr(self, "_delay_supported", False))
         self.second_output_requested.emit(on, sink)
 
     def _on_second_device(self, idx):
@@ -5329,8 +5367,6 @@ class SettingsPage(QWidget):
 # UPDATE DIALOG
 # ======================================================================
 class UpdateDialog(QDialog):
-    restart_requested = pyqtSignal()
-
     def __init__(self, updater: "UpdateChecker", parent=None):
         super().__init__(parent)
         self.updater = updater
@@ -5368,12 +5404,24 @@ class UpdateDialog(QDialog):
             QDesktopServices.openUrl(QUrl(self.updater.latest.get("page") or APP_REPO_URL))
             self.accept(); return
         self.btn_go.setEnabled(False); self.btn_later.setEnabled(False)
+        self._installing = True
         self.updater.install()
 
+    def reject(self):
+        # Mientras descarga/instala no se cierra (Esc o la X): el reinicio lo
+        # hace la ventana principal igualmente, pero así se ve cómo va
+        if getattr(self, "_installing", False): return
+        super().reject()
+
+    def closeEvent(self, event):
+        if getattr(self, "_installing", False): event.ignore(); return
+        super().closeEvent(event)
+
     def _on_finished(self, ok: bool, msg: str):
+        self._installing = False
         if ok:
+            # El reinicio lo lanza MainWindow (ver _on_install_finished)
             self.lbl_status.setText("Instalada. KORVEX se reinicia…")
-            QTimer.singleShot(800, self.restart_requested.emit)
             QTimer.singleShot(800, self.accept)
         else:
             self.lbl_status.setText(msg)
@@ -5432,6 +5480,7 @@ class MainWindow(QMainWindow):
         self._shortcuts_on = load_ui_prefs()["shortcuts_enabled"]
         self.updater = UpdateChecker(self)
         self.updater.checked.connect(self._on_update_checked)
+        self.updater.install_finished.connect(self._on_install_finished)
         self._restart_after_quit = False
         self.settings_page = SettingsPage(QSystemTrayIcon.isSystemTrayAvailable(),
                                           self.worker._volume_cap(),
@@ -5553,8 +5602,11 @@ class MainWindow(QMainWindow):
     def _show_update_dialog(self):
         dlg = UpdateDialog(self.updater, self)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dlg.restart_requested.connect(self.restart_app)
         dlg.exec()
+
+    def _on_install_finished(self, ok: bool, _msg: str):
+        # Aquí y no en el diálogo: así se reinicia pase lo que pase con él
+        if ok: QTimer.singleShot(800, self.restart_app)
 
     def restart_app(self):
         """Tras instalar una versión nueva: cerrar limpio y arrancar la nueva."""
