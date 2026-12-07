@@ -723,6 +723,164 @@ class AppIdentity:
     binary: str          # binario real (clave de versiones anteriores)
     icon_path: str = ""  # icono en disco (p. ej. el de Steam), si existe
     steam_appid: str = ""
+    aliases: tuple = ()  # claves antiguas con las que pudo guardarse la asignación
+
+# Nombres que ponen los motores/librerías de audio en vez del del juego
+GENERIC_STREAM_NAMES = {
+    "unreal engine", "unrealengine", "ue4", "ue5", "unreal", "fmod", "fmod studio",
+    "unity", "unityplayer", "openal soft", "openal", "sdl application", "sdl",
+    "wwise", "xaudio2", "audio stream", "wine", "wine64-preloader", "game",
+}
+
+def windows_to_unix_path(path: str, prefix: str = "") -> str:
+    """Ruta de Wine (Z:\\home\\… o C:\\…) a ruta de Linux."""
+    p = (path or "").strip().strip('"')
+    if p.startswith("\\\\?\\"): p = p[4:]
+    if len(p) > 2 and p[1] == ":" and p[0].isalpha():
+        drive, rest = p[0].lower(), p[2:].replace("\\", "/")
+        if drive == "z": return os.path.normpath(rest)
+        if prefix: return os.path.normpath(os.path.join(prefix, f"drive_{drive}", rest.lstrip("/")))
+        return ""
+    return os.path.normpath(p) if p.startswith("/") else ""
+
+class EpicLibrary:
+    """Juegos de la Epic Games Store instalados en Linux, se lancen desde el
+    launcher oficial de Linux, Heroic, Legendary o el Epic de Windows dentro de
+    un prefijo de Wine (Lutris, Bottles…). Con Proton todos suenan como
+    «wine64-preloader»/«Unreal Engine»: el juego se reconoce por la carpeta
+    donde está su .exe."""
+    EGL_DIR = "~/.local/share/com.epicgames.eglv2"
+    LEGENDARY_DIRS = ("~/.config/legendary",
+                      "~/.config/heroic/legendaryConfig/legendary",
+                      "~/.var/app/com.heroicgameslauncher.hgl/config/heroic/legendaryConfig/legendary")
+    ICON_TYPES = ("AndroidIcon", "Thumbnail", "DieselGameBoxLogo", "DieselStoreFrontTall",
+                  "DieselGameBoxTall", "DieselGameBox", "OfferImageTall")
+
+    def __init__(self):
+        self._games: List[dict] = []
+        self._loaded_at = 0.0
+        self._prefix_games: Dict[str, tuple] = {}     # prefijo de Wine -> (cuándo, juegos)
+        self._downloading: set = set()
+
+    @staticmethod
+    def _read_json(path: str):
+        try:
+            with open(path, encoding="utf-8") as f: return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    @classmethod
+    def _icon_url(cls, key_images) -> str:
+        imgs = {k.get("type"): k.get("url", "") for k in (key_images or []) if isinstance(k, dict)}
+        for t in cls.ICON_TYPES:
+            if imgs.get(t): return imgs[t]
+        return ""
+
+    def _load(self) -> List[dict]:
+        games: List[dict] = []
+        # 1) Launcher oficial de Linux
+        base = os.path.expanduser(self.EGL_DIR)
+        catalog = (self._read_json(os.path.join(base, "cache/prod/catalog-cache.json")) or {}).get("items", {})
+        installs: Dict[str, dict] = {}
+        try:
+            with open(os.path.join(base, "installations.jsonl"), encoding="utf-8") as f:
+                for line in f:
+                    try: e = json.loads(line)
+                    except ValueError: continue
+                    iid = e.get("installationId")
+                    if not iid: continue
+                    if e.get("deleted"): installs.pop(iid, None)
+                    elif e.get("dir"): installs[iid] = e
+        except OSError:
+            pass
+        for e in installs.values():
+            item = (catalog.get(e.get("itemId", "")) or {}).get("item") or {}
+            title = item.get("title") or e.get("artifactId") or os.path.basename(e["dir"])
+            games.append({"id": e.get("itemId") or e.get("artifactId") or title,
+                          "title": title, "dir": e["dir"],
+                          "icon_url": self._icon_url(item.get("keyImages"))})
+        # 2) Heroic / Legendary
+        for d in self.LEGENDARY_DIRS:
+            d = os.path.expanduser(d)
+            inst = self._read_json(os.path.join(d, "installed.json"))
+            if not isinstance(inst, dict): continue
+            for app, e in inst.items():
+                if not isinstance(e, dict) or not e.get("install_path"): continue
+                meta = (self._read_json(os.path.join(d, "metadata", f"{app}.json")) or {}).get("metadata") or {}
+                games.append({"id": app, "title": e.get("title") or meta.get("title") or app,
+                              "dir": e["install_path"], "icon_url": self._icon_url(meta.get("keyImages"))})
+        return games
+
+    def _prefix_manifests(self, prefix: str) -> List[dict]:
+        """Epic de Windows instalado dentro del prefijo de Wine del juego."""
+        cached = self._prefix_games.get(prefix)
+        if cached and time.time() - cached[0] < 60: return cached[1]
+        games = []
+        mdir = os.path.join(prefix, "drive_c/ProgramData/Epic/EpicGamesLauncher/Data/Manifests")
+        try: files = [f for f in os.listdir(mdir) if f.endswith(".item")]
+        except OSError: files = []
+        for fn in files:
+            e = self._read_json(os.path.join(mdir, fn)) or {}
+            loc = windows_to_unix_path(e.get("InstallLocation", ""), prefix)
+            if loc and e.get("DisplayName"):
+                games.append({"id": e.get("CatalogItemId") or e.get("AppName") or e["DisplayName"],
+                              "title": e["DisplayName"], "dir": loc, "icon_url": ""})
+        self._prefix_games[prefix] = (time.time(), games)
+        return games
+
+    def games(self) -> List[dict]:
+        if time.time() - self._loaded_at > 60:      # juegos instalados con la app abierta
+            self._loaded_at = time.time()
+            try: self._games = self._load()
+            except Exception as e:
+                log_once("EPIC", f"biblioteca: {e}"); self._games = []
+        return self._games
+
+    def match(self, exe_paths: List[str], prefix: str = "") -> Optional[dict]:
+        """El juego cuya carpeta contiene alguno de esos ejecutables."""
+        games = self.games() + (self._prefix_manifests(prefix) if prefix else [])
+        best, best_len = None, 0
+        for path in exe_paths:
+            lp = path.lower().rstrip("/") + "/"
+            for g in games:
+                d = os.path.normpath(g["dir"]).lower().rstrip("/") + "/"
+                if lp.startswith(d) and len(d) > best_len:
+                    best, best_len = g, len(d)
+        return best
+
+    def icon_path(self, game: dict) -> str:
+        """Icono del juego (descargado una vez de la tienda y guardado en caché)."""
+        url = game.get("icon_url", "")
+        if not url: return ""
+        safe = re.sub(r"[^\w-]", "_", str(game["id"]))[:80]
+        path = os.path.join(os.path.expanduser("~/.cache/korvex-audio-console/icons"), f"epic_{safe}")
+        for ext in (".png", ".jpg", ".webp"):
+            if os.path.isfile(path + ext): return path + ext
+        from urllib.parse import urlparse
+        host = urlparse(url).hostname or ""
+        if urlparse(url).scheme == "https" and (host == "epicgames.com" or host.endswith(".epicgames.com")) \
+                and safe not in self._downloading:
+            self._downloading.add(safe)
+            threading.Thread(target=self._download, args=(url, path), daemon=True).start()
+        return ""
+
+    @staticmethod
+    def _download(url: str, path: str):
+        try:
+            import urllib.request
+            req = urllib.request.Request(url + ("&" if "?" in url else "?") + "w=128&h=128&resize=1",
+                                         headers={"User-Agent": f"KORVEX-Audio-Console/{APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = r.read(2_000_000)
+            if data[:4] == b"\x89PNG": ext = ".png"
+            elif data[:3] == b"\xff\xd8\xff": ext = ".jpg"
+            elif data[:4] == b"RIFF" and data[8:12] == b"WEBP": ext = ".webp"
+            else: return                       # no es una imagen: no se guarda
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "wb") as f: f.write(data)
+            os.replace(path + ".tmp", path + ext)
+        except Exception as e:
+            log_once("EPIC", f"icono: {e}")
 
 class AppResolver:
     """Averigua qué aplicación hay detrás de cada flujo de audio.
@@ -735,6 +893,8 @@ class AppResolver:
     def __init__(self):
         self._pid_appid: Dict[int, str] = {}
         self._pid_label: Dict[int, str] = {}
+        self._pid_epic: Dict[int, Optional[dict]] = {}
+        self._epic = EpicLibrary()
         self._steam_info: Dict[str, tuple] = {}
         self._steam_roots = self._find_steam_roots()
         self._library_dirs: Optional[List[str]] = None
@@ -783,7 +943,9 @@ class AppResolver:
             with open(f"/proc/{pid}/environ", "rb") as f:
                 env = f.read().split(b"\0")
         except OSError:
-            return ""
+            # Con anticheat no se puede leer: probar con el proceso padre
+            penv = self._readable_environ(pid)
+            env = [f"{k}={v}".encode() for k, v in penv.items()]
         found = {}
         for item in env:
             k, _, v = item.partition(b"=")
@@ -849,6 +1011,19 @@ class AppResolver:
         el ejecutable de ese PID sea el mismo binario que dice el flujo."""
         try:
             exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        except PermissionError:
+            # Juegos con anticheat (EAC): el proceso no deja leer su ejecutable,
+            # pero sí su línea de comandos (y es de nuestro usuario)
+            try:
+                if os.stat(f"/proc/{pid}").st_uid != os.getuid(): return False
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    arg0 = f.read().split(b"\0")[0].decode(errors="replace").lower()
+            except OSError:
+                return False
+            b = (binary or "").lower()
+            if "wine" in b or "preloader" in b or "proton" in b:
+                return arg0.endswith(".exe") or "wine" in arg0
+            return not b or re.split(r"[\\/]", arg0)[-1].startswith(b)
         except OSError:
             return False
         exe = exe.removesuffix(" (deleted)").lower()
@@ -875,7 +1050,17 @@ class AppResolver:
                     return AppIdentity(f"steam:{appid}", sname, binary, icon, appid)
         if is_generic_binary(binary):
             label = app_name or (p.get("node.name", "") or "").strip() or binary
+            if pid is not None:
+                # Juegos de la Epic Games Store (launcher oficial, Heroic, Legendary…)
+                if pid not in self._pid_epic:
+                    self._pid_epic[pid] = (self._epic_game_of_pid(pid)
+                                           if self._pid_matches(pid, binary) else None)
+                game = self._pid_epic[pid]
+                if game:
+                    return AppIdentity(f"epic:{game['id']}", game["title"], binary,
+                                       self._epic.icon_path(game), aliases=(f"app:{label}",))
             generic_label = (label.lower() == binary.lower() or is_generic_binary(label)
+                             or label.lower().strip() in GENERIC_STREAM_NAMES
                              or label.lower().replace(" ", "") in
                              ("wine64preloader", "winepreloader", "wine"))
             if generic_label and pid is not None:
@@ -883,14 +1068,16 @@ class AppResolver:
                     self._pid_label[pid] = (self._label_from_cmdline(pid, binary)
                                             if self._pid_matches(pid, binary) else "")
                 if self._pid_label[pid]:
+                    old = label
                     label = self._pid_label[pid]
-                    return AppIdentity(f"app:{label}", label, binary)
+                    return AppIdentity(f"app:{label}", label, binary, aliases=(f"app:{old}",))
             if label.lower() == binary.lower():
                 label = pretty_app_name(binary)
             return AppIdentity(f"app:{label}", label, binary)
         return AppIdentity(binary, pretty_app_name(binary, si.name), binary)
 
-    _EXE_SUFFIX = re.compile(r"(?i)([-_ ](win(64|32)[-_]shipping|shipping|x64|x86|win64|win32|dx1[12]|vk|launcher))+$")
+    _EXE_SUFFIX = re.compile(r"(?i)([-_ ](win(64|32)[-_]shipping|shipping|x64|x86|win64|win32|dx1[12]|vk|launcher|eac|eos))+$")
+    _EXE_CLIENT = re.compile(r"(?<=[a-z])Client$")
 
     @classmethod
     def _label_from_cmdline(cls, pid: int, binary: str) -> str:
@@ -909,6 +1096,7 @@ class AppResolver:
             if exes:
                 cand = re.split(r"[\\/]", exes[-1])[-1][:-4]
                 cand = cls._EXE_SUFFIX.sub("", cand)
+                cand = cls._EXE_CLIENT.sub("", cand)    # "FortniteClient" -> "Fortnite"
                 # "ReadyOrNot" -> "Ready Or Not", "elden_ring" -> "elden ring"
                 cand = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", cand.replace("_", " "))
         elif b.startswith("python"):
@@ -934,6 +1122,47 @@ class AppResolver:
             if pid not in live_pids: del self._pid_appid[pid]
         for pid in list(self._pid_label):
             if pid not in live_pids: del self._pid_label[pid]
+        for pid in list(self._pid_epic):
+            if pid not in live_pids: del self._pid_epic[pid]
+
+    def _epic_game_of_pid(self, pid: int) -> Optional[dict]:
+        """Juego de Epic al que pertenece el proceso (por la ruta de su .exe)."""
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+        except OSError:
+            return None
+        env = self._readable_environ(pid)
+        prefix = env.get("WINEPREFIX") or (os.path.join(env["STEAM_COMPAT_DATA_PATH"], "pfx")
+                                           if env.get("STEAM_COMPAT_DATA_PATH") else "")
+        paths = []
+        for a in args[:4]:
+            if a.lower().endswith(".exe") or "\\" in a or a.startswith("/"):
+                p = windows_to_unix_path(a, prefix)
+                if p: paths.append(p)
+        try: paths.append(os.readlink(f"/proc/{pid}/cwd"))
+        except OSError: pass
+        return self._epic.match(paths, prefix) if paths else None
+
+    @staticmethod
+    def _readable_environ(pid: int) -> Dict[str, str]:
+        """Entorno del proceso o, si no deja leerlo (anticheat), el del primer
+        proceso padre que sí (el lanzador de Proton tiene el mismo WINEPREFIX)."""
+        for _ in range(6):
+            try:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    return dict(x.decode(errors="replace").partition("=")[::2]
+                                for x in f.read().split(b"\0") if b"=" in x)
+            except OSError:
+                pass
+            try:
+                with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as f:
+                    ppid = next((int(l.split()[1]) for l in f if l.startswith("PPid:")), 0)
+            except (OSError, ValueError):
+                return {}
+            if ppid <= 1 or os.stat(f"/proc/{ppid}").st_uid != os.getuid(): return {}
+            pid = ppid
+        return {}
 
 def pick_principal_stream(streams: list):
     """Flujo principal de una app: el que está sonando (no pausado), dentro de
@@ -2350,6 +2579,8 @@ class AudioWorker(QObject):
             # si no hay, la antigua por binario (p. ej. "wine64-preloader": Gaming
             # sigue valiendo para todos los juegos de Proton sin asignación propia).
             tv = assignments.get(ident.key)
+            for alias in ident.aliases:          # p. ej. "app:Unreal Engine" de antes
+                if tv is None: tv = assignments.get(alias)
             if tv is None and ident.binary != ident.key:
                 tv = assignments.get(ident.binary)
             target_sink_name = next((sn for sn, ci in raw.items()

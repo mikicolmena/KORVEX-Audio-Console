@@ -73,7 +73,7 @@ sin tocar la configuración de audio de tu sistema.
 ### 🎨 Cómoda
 - Interfaz oscura moderna en **PyQt6**
 - **Iconos de cada app** tomados del tema del sistema
-- **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de Heroic, Lutris o Bottles, con el nombre de su `.exe`
+- **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de la **Epic Games Store** (launcher de Epic, Heroic, Legendary o Epic dentro de Lutris/Bottles), con su nombre e icono oficiales; el resto, con el nombre de su `.exe`
 - **Arranque con el sistema** y **bandeja del sistema** (opcional) desde Ajustes
 - **Atajos de teclado globales** (KDE) para mutear o subir/bajar canales, también dentro de un juego
 - **Actualización con un clic** cuando sale una versión nueva
