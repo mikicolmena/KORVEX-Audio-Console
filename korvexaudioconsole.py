@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.3.0"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -2957,9 +2957,12 @@ class AppVolumeWidget(QWidget):
         if muted: self.meter.set_level(0.0)
         # Mientras lo mueves (y un segundo después) manda tu mano, no el sondeo
         if self._dragging or time.time() - self._last_user_change < 1.0: return
-        if self.slider.value() != volume:
-            self.slider.blockSignals(True); self.slider.setValue(volume)
+        # La barra llega al 100 %; si la app está más alta (pavucontrol permite
+        # hasta el 150 %) el número muestra el valor real
+        if self.slider.value() != min(volume, 100):
+            self.slider.blockSignals(True); self.slider.setValue(min(volume, 100))
             self.slider.blockSignals(False)
+        if self.lbl.text() != f"{volume}%":
             self.lbl.setText(f"{volume}%")
 
     def set_peak(self, level: float):

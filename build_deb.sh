@@ -140,8 +140,11 @@ Description: Virtual audio mixer for streaming on Linux
  Features:
   - Virtual channels (System, Gaming, Music, ...)
   - App-to-channel assignment with persistence
-  - Per-channel volume and mute
+  - Per-channel volume and mute, reorderable channels
+  - Per-application volume, mute and peak meter
   - Real-time peak meters
+  - Optional safety volume limit
+  - Global keyboard shortcuts (KDE) and one-click updates
   - Autostart at login
   - Modern Qt6-based UI
 EOF

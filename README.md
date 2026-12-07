@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.2.3-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.3.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -29,8 +29,9 @@ sin tocar la configuración de audio de tu sistema.
 ### 🎛️ Mezcla
 - **Canales virtuales ilimitados**: System, Gaming, Music, Discord…
 - **Fader y mute independientes** por canal
+- **Volumen, mute y vúmetro por app**, además del de su canal
 - **Vúmetros en tiempo real** leídos del propio canal
-- **Renombrar y borrar** canales al vuelo
+- **Renombrar, borrar y reordenar** canales (arrastrando)
 
 </td>
 <td width="50%" valign="top">
@@ -51,6 +52,7 @@ sin tocar la configuración de audio de tu sistema.
 - **Deja el sistema como estaba** al cerrar, sin saltos de volumen
 - **Salida de respaldo**: si tus auriculares Bluetooth se apagan, suena por otro dispositivo y vuelve solo al reconectarlos
 - **Configuración a prueba de cortes** (guardado atómico + copia si se corrompe)
+- **Volumen máximo de seguridad** opcional: ningún canal pasa del tope que elijas
 
 </td>
 <td width="50%" valign="top">
@@ -60,6 +62,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Iconos de cada app** tomados del tema del sistema
 - **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de Heroic, Lutris o Bottles, con el nombre de su `.exe`
 - **Arranque con el sistema** y **bandeja del sistema** (opcional) desde Ajustes
+- **Atajos de teclado globales** (KDE) para mutear o subir/bajar canales, también dentro de un juego
+- **Actualización con un clic** cuando sale una versión nueva
 
 </td>
 </tr>
@@ -74,7 +78,7 @@ sin tocar la configuración de audio de tu sistema.
 Descarga el `.deb` desde [**Releases**](../../releases/latest) e instálalo:
 
 ```bash
-sudo apt install ./korvex-audio-console_1.2.3_all.deb
+sudo apt install ./korvex-audio-console_1.3.0_all.deb
 ```
 
 Listo: aparece en el menú de aplicaciones con su icono y `apt` instala todas las dependencias.
@@ -109,7 +113,7 @@ Necesitas además `pactl` y `parec` (paquete `pulseaudio-utils` o `libpulse` seg
 git clone https://github.com/mikicolmena/KORVEX-Audio-Console.git
 cd KORVEX-Audio-Console
 ./build_deb.sh
-sudo apt install ./korvex-audio-console_1.2.3_all.deb
+sudo apt install ./korvex-audio-console_1.3.0_all.deb
 ```
 
 </details>
@@ -132,11 +136,12 @@ sudo apt install ./korvex-audio-console_1.2.3_all.deb
 |:--:|:--|:--|
 | **1** | 🎧 **Salida Maestra** | Elige tu dispositivo físico: auriculares, altavoces, interfaz USB… *Solo una vez.* |
 | **2** | 🎚️ **Mezclador** | Crea los canales que quieras con **+ Añadir Canal**. |
-| **3** | 🎛️ **Aplicaciones** | Asigna cada app a un canal desde el desplegable. |
-| **4** | 🎚️ **Mezclador** | Ajusta el volumen o mutea cada canal por separado. |
+| **3** | 🎛️ **Aplicaciones** | Asigna cada app a un canal desde el desplegable y, si quieres, ajusta su volumen. |
+| **4** | 🎚️ **Mezclador** | Ajusta el volumen o mutea cada canal por separado. Arrastra un canal por su nombre para cambiarlo de sitio. |
 
 > [!NOTE]
-> - El fader de un canal controla **solo** las apps de ese canal, y su MUTE silencia **solo** ese canal. El volumen propio de cada app no se toca.
+> - El fader de un canal controla **solo** las apps de ese canal, y su MUTE silencia **solo** ese canal.
+> - En **Aplicaciones** cada app tiene además su propia barra de volumen y su MUTE: suena a *volumen de la app × volumen del canal*.
 > - Las asignaciones se guardan solas y se restauran al abrir la app o al reiniciar el PC.
 > - Las apps que no están en ningún canal aparecen como **«Fuera del mezclador»**.
 
@@ -199,6 +204,13 @@ Para capturarlo todo junto, usa <code>Monitor of KORVEX Master Mix</code>. (El �
 <summary><b>Si cierro la ventana, ¿se corta el audio?</b></summary>
 <br>
 El mezclador solo funciona mientras KORVEX está abierto: al cerrarlo, las apps vuelven a tu salida normal (con el mismo volumen que tenían). Si prefieres que siga funcionando sin ventana, activa en <b>⚙️ Ajustes → Segundo plano</b> la opción de seguir en la bandeja del sistema.
+</details>
+
+<details>
+<summary><b>¿Cómo uso los atajos de teclado?</b></summary>
+<br>
+Actívalos en <b>⚙️ Ajustes → Atajos de teclado</b> y pulsa <b>Elegir teclas…</b>: en <b>Preferencias del sistema → Atajos → KORVEX Audio Console</b> aparecen todas las acciones (mutear cada canal, subir/bajar su volumen, mutear todo, mostrar la ventana) <b>sin ninguna tecla asignada</b>; tú eliges cuáles y KDE avisa si chocan con otro atajo.
+En otros escritorios crea un atajo personalizado que ejecute, por ejemplo, <code>korvex-audio-console --action mute:Gaming</code> (acciones: <code>mute:</code>, <code>up:</code>, <code>down:</code> + nombre del canal; <code>mute:*</code> y <code>show</code>).
 </details>
 
 <details>
