@@ -24,7 +24,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 # INFORMACIÓN DE LA APP (única fuente de la versión: build_deb.sh la lee de aquí)
 # ======================================================================
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"
@@ -636,6 +636,7 @@ class ProcessInfo:
     current_channel_sink_name: str; volume: int = 100; mute: bool = False
     app_key: str = ""; icon_path: str = ""
     stream_count: int = 1; mixed_channels: bool = False
+    icon_hints: tuple = ()   # otros nombres con los que buscar su icono (exe de Wine, app-id…)
 
 @dataclass
 class AppState:
@@ -724,6 +725,7 @@ class AppIdentity:
     icon_path: str = ""  # icono en disco (p. ej. el de Steam), si existe
     steam_appid: str = ""
     aliases: tuple = ()  # claves antiguas con las que pudo guardarse la asignación
+    icon_hints: tuple = ()   # nombres extra para buscar el icono (p. ej. "Battle.net.exe")
 
 # Nombres que ponen los motores/librerías de audio en vez del del juego
 GENERIC_STREAM_NAMES = {
@@ -799,6 +801,7 @@ class EpicLibrary:
             games.append({"id": e.get("itemId") or e.get("artifactId") or title,
                           "title": title, "dir": e["dir"],
                           "icon_url": self._icon_url(item.get("keyImages"))})
+        games += self._load_other_launchers()
         # 2) Heroic / Legendary
         for d in self.LEGENDARY_DIRS:
             d = os.path.expanduser(d)
@@ -809,6 +812,58 @@ class EpicLibrary:
                 meta = (self._read_json(os.path.join(d, "metadata", f"{app}.json")) or {}).get("metadata") or {}
                 games.append({"id": app, "title": e.get("title") or meta.get("title") or app,
                               "dir": e["install_path"], "icon_url": self._icon_url(meta.get("keyImages"))})
+        return games
+
+    HEROIC_DIRS = ("~/.config/heroic", "~/.var/app/com.heroicgameslauncher.hgl/config/heroic")
+    LUTRIS_DIRS = ("~/.local/share/lutris", "~/.var/app/net.lutris.Lutris/data/lutris")
+
+    def _load_other_launchers(self) -> List[dict]:
+        """GOG y juegos añadidos a mano en Heroic, y la biblioteca de Lutris."""
+        games: List[dict] = []
+        for d in self.HEROIC_DIRS:
+            d = os.path.expanduser(d)
+            # GOG: instalados + títulos/portadas de la caché de la tienda
+            inst = self._read_json(os.path.join(d, "gog_store", "installed.json")) or {}
+            inst = inst.get("installed", inst) if isinstance(inst, dict) else inst
+            lib = self._read_json(os.path.join(d, "store_cache", "gog_library.json")) or {}
+            lib = lib.get("games", []) if isinstance(lib, dict) else lib
+            info = {str(g.get("app_name")): g for g in lib if isinstance(g, dict)}
+            for e in inst if isinstance(inst, list) else []:
+                if not isinstance(e, dict) or not e.get("install_path"): continue
+                g = info.get(str(e.get("appName")), {})
+                games.append({"store": "gog", "id": str(e.get("appName")),
+                              "title": g.get("title") or os.path.basename(e["install_path"]),
+                              "dir": e["install_path"],
+                              "icon_url": g.get("art_square") or g.get("art_cover") or ""})
+            # Juegos añadidos a mano (sideload)
+            side = self._read_json(os.path.join(d, "sideload_apps", "library.json")) or {}
+            for g in side.get("games", []) if isinstance(side, dict) else []:
+                folder = g.get("folder_name") or os.path.dirname(
+                    (g.get("install") or {}).get("executable", "") or "")
+                if g.get("title") and folder:
+                    games.append({"store": "heroic", "id": str(g.get("app_name") or g["title"]),
+                                  "title": g["title"], "dir": folder,
+                                  "icon_url": g.get("art_square") or ""})
+        for d in self.LUTRIS_DIRS:
+            d = os.path.expanduser(d)
+            db = os.path.join(d, "pga.db")
+            if not os.path.isfile(db): continue
+            try:
+                import sqlite3
+                con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+                rows = con.execute("SELECT name, slug, directory FROM games "
+                                   "WHERE installed = 1 AND directory != ''").fetchall()
+                con.close()
+            except Exception as e:
+                log_once("GAMES", f"Lutris: {e}"); rows = []
+            for name, slug, directory in rows:
+                icon = ""
+                for c in (os.path.join(d, "icons", f"{slug}.png"),
+                          os.path.expanduser(f"~/.local/share/icons/hicolor/128x128/apps/lutris_{slug}.png"),
+                          os.path.join(d, "coverart", f"{slug}.jpg")):
+                    if os.path.isfile(c): icon = c; break
+                games.append({"store": "lutris", "id": slug, "title": name,
+                              "dir": directory, "icon_url": "", "icon_file": icon})
         return games
 
     def _prefix_manifests(self, prefix: str) -> List[dict]:
@@ -850,15 +905,18 @@ class EpicLibrary:
 
     def icon_path(self, game: dict) -> str:
         """Icono del juego (descargado una vez de la tienda y guardado en caché)."""
+        if game.get("icon_file"): return game["icon_file"]
         url = game.get("icon_url", "")
         if not url: return ""
         safe = re.sub(r"[^\w-]", "_", str(game["id"]))[:80]
-        path = os.path.join(os.path.expanduser("~/.cache/korvex-audio-console/icons"), f"epic_{safe}")
+        path = os.path.join(os.path.expanduser("~/.cache/korvex-audio-console/icons"),
+                            f"{game.get('store', 'epic')}_{safe}")
         for ext in (".png", ".jpg", ".webp"):
             if os.path.isfile(path + ext): return path + ext
         from urllib.parse import urlparse
         host = urlparse(url).hostname or ""
-        if urlparse(url).scheme == "https" and (host == "epicgames.com" or host.endswith(".epicgames.com")) \
+        allowed = ("epicgames.com", "gog-statics.com", "gog.com")
+        if urlparse(url).scheme == "https" and any(host == a or host.endswith("." + a) for a in allowed) \
                 and safe not in self._downloading:
             self._downloading.add(safe)
             threading.Thread(target=self._download, args=(url, path), daemon=True).start()
@@ -868,7 +926,9 @@ class EpicLibrary:
     def _download(url: str, path: str):
         try:
             import urllib.request
-            req = urllib.request.Request(url + ("&" if "?" in url else "?") + "w=128&h=128&resize=1",
+            if "epicgames.com" in url:     # la CDN de Epic redimensiona: no bajar el original
+                url += ("&" if "?" in url else "?") + "w=128&h=128&resize=1"
+            req = urllib.request.Request(url,
                                          headers={"User-Agent": f"KORVEX-Audio-Console/{APP_VERSION}"})
             with urllib.request.urlopen(req, timeout=15) as r:
                 data = r.read(2_000_000)
@@ -894,6 +954,7 @@ class AppResolver:
         self._pid_appid: Dict[int, str] = {}
         self._pid_label: Dict[int, str] = {}
         self._pid_epic: Dict[int, Optional[dict]] = {}
+        self._pid_exe: Dict[int, tuple] = {}
         self._epic = EpicLibrary()
         self._steam_info: Dict[str, tuple] = {}
         self._steam_roots = self._find_steam_roots()
@@ -1057,12 +1118,13 @@ class AppResolver:
                                            if self._pid_matches(pid, binary) else None)
                 game = self._pid_epic[pid]
                 if game:
-                    return AppIdentity(f"epic:{game['id']}", game["title"], binary,
-                                       self._epic.icon_path(game), aliases=(f"app:{label}",))
+                    return AppIdentity(f"{game.get('store', 'epic')}:{game['id']}", game["title"],
+                                       binary, self._epic.icon_path(game), aliases=(f"app:{label}",))
             generic_label = (label.lower() == binary.lower() or is_generic_binary(label)
                              or label.lower().strip() in GENERIC_STREAM_NAMES
                              or label.lower().replace(" ", "") in
                              ("wine64preloader", "winepreloader", "wine"))
+            hints = self._exe_hints(pid, binary) if pid is not None else ()
             if generic_label and pid is not None:
                 if pid not in self._pid_label:
                     self._pid_label[pid] = (self._label_from_cmdline(pid, binary)
@@ -1070,10 +1132,11 @@ class AppResolver:
                 if self._pid_label[pid]:
                     old = label
                     label = self._pid_label[pid]
-                    return AppIdentity(f"app:{label}", label, binary, aliases=(f"app:{old}",))
+                    return AppIdentity(f"app:{label}", label, binary, aliases=(f"app:{old}",),
+                                       icon_hints=hints)
             if label.lower() == binary.lower():
                 label = pretty_app_name(binary)
-            return AppIdentity(f"app:{label}", label, binary)
+            return AppIdentity(f"app:{label}", label, binary, icon_hints=hints)
         return AppIdentity(binary, pretty_app_name(binary, si.name), binary)
 
     _EXE_SUFFIX = re.compile(r"(?i)([-_ ](win(64|32)[-_]shipping|shipping|x64|x86|win64|win32|dx1[12]|vk|launcher|eac|eos))+$")
@@ -1124,6 +1187,26 @@ class AppResolver:
             if pid not in live_pids: del self._pid_label[pid]
         for pid in list(self._pid_epic):
             if pid not in live_pids: del self._pid_epic[pid]
+        for pid in list(self._pid_exe):
+            if pid not in live_pids: del self._pid_exe[pid]
+
+    def _exe_hints(self, pid: int, binary: str) -> tuple:
+        """Nombre del .exe (Wine) o del script/jar: los accesos de Wine en el
+        menú se reconocen por él (StartupWMClass=battle.net.exe)."""
+        if pid in self._pid_exe: return self._pid_exe[pid]
+        hints: tuple = ()
+        if self._pid_matches(pid, binary):
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    args = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+            except OSError:
+                args = []
+            for a in args[:3]:
+                base = re.split(r"[\\/]", a)[-1]
+                if base.lower().endswith((".exe", ".jar", ".py", ".sh")):
+                    hints = (base, base.rsplit(".", 1)[0]); break
+        self._pid_exe[pid] = hints
+        return hints
 
     def _epic_game_of_pid(self, pid: int) -> Optional[dict]:
         """Juego de Epic al que pertenece el proceso (por la ruta de su .exe)."""
@@ -1588,6 +1671,9 @@ class AudioWorker(QObject):
     OUR_PREFIX = "korvex_"
     ROUTES = ("both", "main", "second")
     MIC_SOURCE = "korvex_mic"                # micrófono virtual que ven Discord/OBS
+    # Propiedades del flujo que traen el id de la app (= nombre de su .desktop)
+    APP_ID_PROPS = ("application.id", "pipewire.access.portal.app_id",
+                    "flatpak.app-id", "snap.name", "window.x11.class")
     DUCK_THRESHOLD = 0.04                    # nivel del canal que activa el ducking
     DUCK_HOLD = 0.9                          # s de silencio antes de volver a subir
     SYSTEM_CHANNEL_VISIBLE_NAME = "System"
@@ -2564,7 +2650,10 @@ class AudioWorker(QObject):
             declared = si.proplist.get("application.process.id", "")
             if declared.isdigit(): live_pids.add(int(declared))
             g = groups.setdefault(ident.key, {"ident": ident, "streams": [],
-                "icon_name": si.proplist.get("application.icon_name", "") or ""})
+                "icon_name": si.proplist.get("application.icon_name", "") or "",
+                # Id de la app (Flatpak/Snap/portal) = nombre de su .desktop
+                "hints": tuple(dict.fromkeys(ident.icon_hints + tuple(
+                    v for v in (si.proplist.get(k2, "") for k2 in self.APP_ID_PROPS) if v)))})
             g["streams"].append((si, ch_sink))
             if cap and si.volume and si.volume.value_flat > 1.005:
                 # Con tope de seguridad, ninguna app por encima del 100 %
@@ -2686,7 +2775,7 @@ class AudioWorker(QObject):
                 volume=int(round(psi.volume.value_flat * 100)) if psi.volume else 100,
                 # muteada si lo están todos sus flujos (el botón actúa sobre todos)
                 mute=all(bool(s.mute) for s, _ in g["streams"]),
-                app_key=key, icon_path=ident.icon_path,
+                app_key=key, icon_path=ident.icon_path, icon_hints=g["hints"],
                 stream_count=len(g["streams"]),
                 mixed_channels=len({ch for _, ch in g["streams"]}) > 1))
         self._sync_app_meters(principals)
@@ -3920,6 +4009,9 @@ class DesktopIconIndex:
 
     def __init__(self):
         self._map: Optional[Dict[str, str]] = None
+        self._normed: Dict[str, str] = {}
+        self._names: List[tuple] = []
+        self._built_at = 0.0
         self._file_cache: Dict[str, str] = {}
 
     @staticmethod
@@ -3944,21 +4036,48 @@ class DesktopIconIndex:
         if not toks: return []
         names = [os.path.basename(toks[0])]
         if names[0] == "flatpak" and "run" in toks:
-            rest = [t for t in toks[toks.index("run") + 1:] if not t.startswith("-")]
-            if rest: names += [rest[0], rest[0].rsplit(".", 1)[-1]]
-        return names
+            run = toks[toks.index("run") + 1:]
+            rest = [t for t in run if not t.startswith("-")]
+            if rest: names.append(rest[0])
+            # El ejecutable de dentro del Flatpak (es lo que sale en el flujo)
+            for t in run:
+                if t.startswith("--command="):
+                    names.append(os.path.basename(t.split("=", 1)[1]))
+        elif names[0] in ("wine", "wine64", "wine-stable", "start") or "wine" in names[0]:
+            # Accesos de programas de Wine: el .exe/.lnk que lanzan
+            for t in toks[1:]:
+                base = re.split(r"[\\/]", t)[-1]
+                if base.lower().endswith((".exe", ".lnk")):
+                    names += [base, base[:-4]]
+        elif names[0] in ("sh", "bash", "python3", "python", "java") and len(toks) > 1:
+            names.append(os.path.basename(toks[-1]).rsplit(".", 1)[0])
+        return [n for n in names if n not in ("flatpak", "sh", "bash", "env", "python3",
+                                              "python", "java", "start", "wine", "wine64")]
+
+    @staticmethod
+    def norm(name: str) -> str:
+        """Clave sin espacios, guiones ni mayúsculas: "Battle.net" = "battlenet"."""
+        return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
     def _build(self):
         m: Dict[str, str] = {}
+        normed: Dict[str, str] = {}
+        names: List[tuple] = []            # (nombre normalizado, icono) para parecidos
+        # Por ejecutable: varios .desktop pueden compartirlo (accesos a juegos de
+        # Steam = "steam steam://…", paneles de Ajustes = "systemsettings kcm_…").
+        # Gana el que lo lanza con menos argumentos: la app principal.
+        by_exec: Dict[str, tuple] = {}     # clave -> (nº de argumentos, icono)
         for d in self._data_dirs():
             appdir = os.path.join(d, "applications")
-            try:
-                files = [f for f in os.listdir(appdir) if f.endswith(".desktop")]
-            except OSError:
-                continue
-            for fn in sorted(files):
+            files = []
+            # También subcarpetas (Wine guarda ahí los accesos de sus programas)
+            for root, _dirs, fns in os.walk(appdir):
+                if root.count(os.sep) - appdir.count(os.sep) > 4: continue
+                files += [os.path.join(root, f) for f in fns if f.endswith(".desktop")]
+            for path in sorted(files):
+                fn = os.path.basename(path)
                 try:
-                    with open(os.path.join(appdir, fn), encoding="utf-8", errors="replace") as f:
+                    with open(path, encoding="utf-8", errors="replace") as f:
                         txt = f.read()
                 except OSError:
                     continue
@@ -3971,21 +4090,57 @@ class DesktopIconIndex:
                 icon = kv.get("Icon")
                 if not icon: continue
                 desktop_id = fn[:-len(".desktop")]
-                keys = [desktop_id, desktop_id.rsplit(".", 1)[-1],
-                        kv.get("StartupWMClass", ""), kv.get("Name", "")]
-                keys += self._exec_names(kv.get("Exec", ""))
+                last = desktop_id.rsplit(".", 1)[-1]
+                keys = [desktop_id, kv.get("StartupWMClass", ""), kv.get("Name", "")]
+                # "org.videolan.VLC" -> "vlc", pero no "Client" (com.spotify.Client)
+                if last.lower() not in ("client", "desktop", "app", "launcher", "studio"):
+                    keys.append(last)
+                if "_" in desktop_id and "." not in desktop_id:      # snap: firefox_firefox
+                    keys.append(desktop_id.split("_", 1)[1])
                 for k in keys:
                     k = k.strip().lower()
                     if k: m.setdefault(k, icon)   # el primer directorio (usuario) manda
+                    nk = self.norm(k)
+                    if len(nk) >= 3: normed.setdefault(nk, icon)
+                exec_line = kv.get("Exec", "")
+                nargs = len([t for t in exec_line.split()[1:] if not t.startswith("%")])
+                for k in self._exec_names(exec_line):
+                    k = k.strip().lower()
+                    if k and (k not in by_exec or nargs < by_exec[k][0]):
+                        by_exec[k] = (nargs, icon)
+                if kv.get("NoDisplay", "").lower() != "true":
+                    names.append((self.norm(kv.get("Name", "")), icon))
+        for k, (_n, icon) in by_exec.items():
+            m.setdefault(k, icon)          # el nombre/id del .desktop manda sobre el ejecutable
+            nk = self.norm(k)
+            if len(nk) >= 3: normed.setdefault(nk, icon)
         self._map = m
+        self._normed = normed
+        self._names = names
 
-    def icon_value_for(self, *names: str) -> str:
-        """Valor Icon= del .desktop que corresponde a alguno de los nombres."""
-        if self._map is None: self._build()
-        names = [self.ALIASES.get((n or "").lower(), n) for n in names] + list(names)
+    def icon_value_for(self, *names: str, fuzzy: bool = False) -> str:
+        """Valor Icon= del .desktop que corresponde a alguno de los nombres
+        (fuzzy: también parecidos, como último recurso)."""
+        if self._map is None or time.time() - self._built_at > 300:
+            # Se relee cada 5 min por si se instalan apps con KORVEX abierto
+            self._build(); self._built_at = time.time()
+        names = [n for n in names if n]
+        names = [self.ALIASES.get(n.lower(), n) for n in names] + names
         for n in names:
-            v = self._map.get((n or "").strip().lower())
+            v = self._map.get(n.strip().lower())
             if v: return v
+        if not fuzzy: return ""
+        # Sin mayúsculas/espacios/guiones: "Battle.net Launcher" ~ "battlenetlauncher"
+        for n in names:
+            v = self._normed.get(self.norm(n))
+            if v: return v
+        # Último intento: una sola app del menú cuyo nombre empiece igual
+        # ("Minecraft" -> "Minecraft Launcher"); si hay varias, no se adivina
+        for n in names:
+            nn = self.norm(n)
+            if len(nn) < 4: continue
+            hits = {icon for name, icon in self._names if name.startswith(nn)}
+            if len(hits) == 1: return hits.pop()
         return ""
 
     def find_icon_file(self, icon: str) -> str:
@@ -4099,6 +4254,7 @@ class ProcessTable(QTableWidget):
     def __init__(self):
         super().__init__()
         self._icon_cache: Dict[str, QIcon] = {}
+        self._generic_at: Dict[str, float] = {}
         self._desktop_icons = DesktopIconIndex()
 
         self.setColumnCount(5)
@@ -4156,10 +4312,13 @@ class ProcessTable(QTableWidget):
         return QIcon(path) if path else QIcon()
 
     def _get_icon_for(self, binary: str, icon_name: str, icon_path: str = "",
-                      app_name: str = "") -> QIcon:
-        key = icon_path or f"{binary}|{icon_name}|{app_name}"
-        if key in self._icon_cache:
-            return self._icon_cache[key]
+                      app_name: str = "", hints: tuple = ()) -> QIcon:
+        key = icon_path or f"{binary}|{icon_name}|{app_name}|{'|'.join(hints)}"
+        cached = self._icon_cache.get(key)
+        if cached is not None:
+            # Un icono genérico se vuelve a buscar a los 5 min (app recién instalada)
+            if not (key in self._generic_at and time.time() - self._generic_at[key] > 300):
+                return cached
         # Las apps Electron/Chromium (Sidra, Discord, Spotify web…) mandan el
         # icono del motor ("chromium-browser"), no el suyo: en ellas manda el
         # icono de su propio binario/.desktop y el del motor queda de último recurso.
@@ -4168,22 +4327,28 @@ class ProcessTable(QTableWidget):
         ic = QIcon(icon_path) if icon_path else QIcon()        # 1) Steam
         if ic.isNull() and not engine_icon:                    # 2) el que manda la app
             ic = self._icon_from_name(icon_name)
-        if ic.isNull() and binary:                             # 3) tu tema, por binario
+        names = (binary, *hints, app_name) + (() if engine_icon else (icon_name,))
+        if ic.isNull():                                        # 3) su .desktop (lo que sale en el menú)
+            ic = self._icon_from_name(self._desktop_icons.icon_value_for(*names))
+        if ic.isNull() and binary:                             # 4) tu tema, por binario
             alias = DesktopIconIndex.ALIASES.get(binary.lower(), "")
             for n in dict.fromkeys(x for x in (binary, binary.lower(), alias) if x):
                 ic = QIcon.fromTheme(n)
                 if not ic.isNull(): break
-        if ic.isNull():                                        # 4) su .desktop
-            names = (binary, app_name) if engine_icon else (binary, app_name, icon_name)
-            ic = self._icon_from_name(self._desktop_icons.icon_value_for(*names))
-        if ic.isNull():                                        # 5) archivo por binario
+        if ic.isNull():                                        # 5) .desktop parecido
+            ic = self._icon_from_name(self._desktop_icons.icon_value_for(*names, fuzzy=True))
+        if ic.isNull():                                        # 6) archivo por binario
             ic = self._icon_from_name(binary)
-        if ic.isNull() and engine_icon:                        # 5b) el del motor
+        if ic.isNull() and engine_icon:                        # 6b) el del motor
             ic = self._icon_from_name(icon_name)
-        if ic.isNull():                                        # 6) genérico
+        generic = ic.isNull()
+        if generic:                                            # 7) genérico
             for c in ("application-x-executable", "application-default-icon"):
                 ic = QIcon.fromTheme(c)
                 if not ic.isNull(): break
+            self._generic_at[key] = time.time()
+        else:
+            self._generic_at.pop(key, None)
         self._icon_cache[key] = ic
         return ic
 
@@ -4267,10 +4432,10 @@ class ProcessTable(QTableWidget):
     def _update_row(self, row, proc, ch_map):
         it0, it1 = self.item(row, 0), self.item(row, 1)
         # Icono y textos solo cuando cambian (esto corre 4 veces por segundo)
-        icon_key = (proc.binary, proc.icon_name, proc.icon_path, proc.name)
+        icon_key = (proc.binary, proc.icon_name, proc.icon_path, proc.name, proc.icon_hints)
         if it0.data(Qt.ItemDataRole.UserRole + 1) != icon_key:
             it0.setIcon(self._get_icon_for(proc.binary, proc.icon_name,
-                                           proc.icon_path, proc.name))
+                                           proc.icon_path, proc.name, proc.icon_hints))
             it0.setData(Qt.ItemDataRole.UserRole + 1, icon_key)
             it0.setToolTip(proc.name)
         if it1.text() != proc.name:

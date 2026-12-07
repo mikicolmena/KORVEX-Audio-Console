@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.5.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.5.1-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -91,7 +91,7 @@ sin tocar la configuración de audio de tu sistema.
 Descarga el `.deb` desde [**Releases**](../../releases/latest) e instálalo:
 
 ```bash
-sudo apt install ./korvex-audio-console_1.5.0_all.deb
+sudo apt install ./korvex-audio-console_1.5.1_all.deb
 ```
 
 Listo: aparece en el menú de aplicaciones con su icono y `apt` instala todas las dependencias.
@@ -126,7 +126,7 @@ Necesitas además `pactl` y `parec` (paquete `pulseaudio-utils` o `libpulse` seg
 git clone https://github.com/mikicolmena/KORVEX-Audio-Console.git
 cd KORVEX-Audio-Console
 ./build_deb.sh
-sudo apt install ./korvex-audio-console_1.5.0_all.deb
+sudo apt install ./korvex-audio-console_1.5.1_all.deb
 ```
 
 </details>
