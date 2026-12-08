@@ -95,6 +95,12 @@ class UpdateChecker(QObject):
             self.install_finished.emit(False, tr("Esta versión no tiene paquete .deb")); return
         if not re.fullmatch(r"[\w.+-]+\.deb", info.get("deb_name", "")):
             self.install_finished.emit(False, tr("Nombre de paquete no válido")); return
+        if not re.fullmatch(r"[0-9a-f]{64}", info.get("sha256", "")):
+            # Sin la suma publicada no se puede comprobar que el archivo llegó entero
+            # y sin cambios: mejor no instalar nada
+            self.install_finished.emit(False, tr("La versión publicada no trae su suma "
+                                                 "SHA-256: no se puede comprobar. No se instala."))
+            return
         self.progress.emit(tr("Descargando…"))
         self._dl_reply = self._nam.get(self._request(info["deb_url"]))
         self._dl_reply.downloadProgress.connect(self._on_dl_progress)
@@ -115,7 +121,7 @@ class UpdateChecker(QObject):
         info = self.latest
         import hashlib
         digest = hashlib.sha256(data).hexdigest()
-        if info.get("sha256") and digest != info["sha256"]:
+        if not info.get("sha256") or digest != info["sha256"]:
             self.install_finished.emit(False, tr("El archivo descargado no coincide con el "
                                               "publicado (suma SHA-256). No se instala.")); return
         folder = os.path.expanduser("~/.cache/korvex-audio-console/updates")

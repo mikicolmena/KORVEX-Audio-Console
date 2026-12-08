@@ -43,3 +43,25 @@ def test_exec_names():
 
 def test_icon_norm():
     assert DesktopIconIndex.norm("Battle.net Launcher") == "battlenetlauncher"
+
+
+def test_icon_index_rebuilds_in_background(monkeypatch):
+    import threading, time
+    idx = DesktopIconIndex()
+    calls = []
+    gate = threading.Event()
+    def scan():
+        calls.append(threading.current_thread().name)
+        if len(calls) > 1: gate.wait(2)
+        return {"foo": "foo-icon"}, {}, []
+    monkeypatch.setattr(idx, "_scan", scan)
+    assert idx.icon_value_for("foo") == "foo-icon"      # primera vez: al momento
+    idx._file_cache["perdido"] = ""
+    idx._built_at -= 301
+    assert idx.icon_value_for("foo") == "foo-icon"      # no espera a la relectura
+    assert idx._rebuilding
+    gate.set()
+    for _ in range(100):
+        if not idx._rebuilding: break
+        time.sleep(0.01)
+    assert calls[1] == "DesktopIconIndex" and idx._file_cache == {}

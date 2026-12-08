@@ -3,6 +3,23 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.9.2] — 2026-12-08 · Actualizaciones más seguras y ventana más fluida
+
+#### Correcciones
+
+- **El actualizador ya no instala nada que no pueda comprobar.** Antes, si una versión publicada no traía su suma SHA-256, el `.deb` se instalaba sin comprobar que había llegado entero y sin cambios. Ahora, en ese caso, KORVEX avisa y no instala.
+- **La ventana ya no puede quedarse congelada un momento cada 5 minutos.** KORVEX relee los accesos directos de las aplicaciones (los `.desktop`) para encontrar sus iconos. Esa relectura se hacía en el hilo de la ventana, y en equipos con muchas apps Flatpak o Snap podía notarse un pequeño tirón. Ahora se hace en segundo plano, y mientras tanto se siguen usando los iconos que ya tenía.
+- **Los iconos de apps instaladas con KORVEX abierto ya aparecen.** Si un icono no se encontraba, KORVEX lo recordaba como «sin icono» hasta reiniciar. Ahora lo vuelve a buscar en cada relectura.
+- **Ya no quedan archivos a medias en la caché de iconos de juegos.** Si fallaba la descarga del icono de un juego de Epic o GOG, podía quedar un archivo `.tmp` en `~/.cache/korvex-audio-console/icons`. Ahora se borra.
+- **La casilla «Iniciar con el sistema» se lee de forma más robusta.** Ahora se mira directamente si está marcada, en vez de interpretar el número que manda Qt.
+
+#### Desarrollo
+
+- **`build_deb.sh` pasa pyflakes y las pruebas antes de empaquetar.** Si algo falla, no se construye el `.deb`. Si pyflakes o pytest no están instalados, avisa y sigue. La CI se salta este paso con `KORVEX_SKIP_TESTS=1`, porque ya lo ha hecho antes.
+- **Pruebas nuevas:**
+  - Una versión sin suma SHA-256, o con una suma mal formada, no se descarga ni se instala.
+  - El índice de iconos se relee en segundo plano sin bloquear y olvida los iconos no encontrados.
+
 ## [1.9.1] — 2026-12-08 · Compatibilidad con chiaki-ng y mandos
 
 #### Correcciones

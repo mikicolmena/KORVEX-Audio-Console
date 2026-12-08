@@ -40,6 +40,21 @@ then
     exit 1
 fi
 
+# Errores evidentes (pyflakes) y pruebas antes de empaquetar. La CI ya los ha
+# pasado en el paso anterior y aquí se los salta con KORVEX_SKIP_TESTS=1.
+if [ "${KORVEX_SKIP_TESTS:-0}" != "1" ]; then
+    if python3 -c "import pyflakes, pytest" 2>/dev/null; then
+        echo "🔎 pyflakes + pytest..."
+        python3 -m pyflakes korvex korvexaudioconsole.py tests || {
+            echo "❌ pyflakes encontró errores"; exit 1; }
+        QT_QPA_PLATFORM=offscreen python3 -B -m pytest -q -p no:cacheprovider || {
+            echo "❌ Fallan las pruebas: no se empaqueta"; exit 1; }
+    else
+        echo "⚠️  pyflakes/pytest no están instalados: se empaqueta sin pasar las pruebas"
+        echo "    (pip3 install --user pyflakes pytest)"
+    fi
+fi
+
 for f in assets/KorvexLogo-256.png assets/KorvexLogo-128.png korvex/resources/logo.png; do
     if [ ! -f "$f" ]; then
         echo "❌ Falta $f"

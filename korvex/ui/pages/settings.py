@@ -508,8 +508,8 @@ class SettingsPage(QWidget):
         bb.rejected.connect(dlg.reject); dl.addWidget(bb)
         dlg.exec()
 
-    def _on_autostart_toggled(self, state):
-        enabled = (state == Qt.CheckState.Checked.value) or (state == 2)
+    def _on_autostart_toggled(self, _state):
+        enabled = self.chk_autostart.isChecked()
         if enabled:
             if not enable_autostart():
                 QMessageBox.warning(self, tr("Error"), tr("No se pudo activar el autostart."))

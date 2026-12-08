@@ -364,6 +364,8 @@ EN = {
     "Esta versión no tiene paquete .deb": "This version has no .deb package",
     "Nombre de paquete no válido": "Invalid package name",
     "No se pudo descargar: {error}": "Could not download: {error}",
+    "La versión publicada no trae su suma SHA-256: no se puede comprobar. No se instala.":
+        "The published version has no SHA-256 checksum, so it can't be verified. Not installing.",
     "El archivo descargado no coincide con el publicado (suma SHA-256). No se instala.":
         "The downloaded file doesn't match the published one (SHA-256 checksum). "
         "It won't be installed.",

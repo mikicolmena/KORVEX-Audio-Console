@@ -35,6 +35,8 @@ jobs:
         run: python -m pytest
 
       - name: Construir el .deb
+        env:
+          KORVEX_SKIP_TESTS: "1"      # ya se pasaron en los pasos anteriores
         run: ./build_deb.sh
 
       - uses: actions/upload-artifact@v4

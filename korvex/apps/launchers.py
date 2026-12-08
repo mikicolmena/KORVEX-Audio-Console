@@ -205,3 +205,6 @@ class EpicLibrary:
             os.replace(path + ".tmp", path + ext)
         except Exception as e:
             log_once("EPIC", f"icono: {e}")
+            # Sin restos a medias en la caché si falla al escribir
+            try: os.remove(path + ".tmp")
+            except OSError: pass

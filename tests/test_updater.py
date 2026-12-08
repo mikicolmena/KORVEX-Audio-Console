@@ -63,3 +63,14 @@ def test_bad_json(upd):
     u._check_reply = r
     u._on_checked()
     assert "error" in got[-1]
+
+
+@pytest.mark.parametrize("digest", ["", "md5:abc", "sha256:no-es-hex"])
+def test_release_without_sha256_is_not_installed(upd, digest):
+    u, _got = upd
+    u._check_reply = FakeReply(release("v99.0.0", digest=digest))
+    u._on_checked()
+    res = []
+    u.install_finished.connect(lambda ok, msg: res.append(ok))
+    u.install()
+    assert res == [False] and u._dl_reply is None   # ni siquiera se descarga

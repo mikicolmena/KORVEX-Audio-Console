@@ -1,6 +1,6 @@
 """Índice de iconos de apps a partir de los .desktop instalados."""
 
-import os, re, time
+import os, re, threading, time
 from typing import Dict, List, Optional
 
 
@@ -21,6 +21,7 @@ class DesktopIconIndex:
         self._normed: Dict[str, str] = {}
         self._names: List[tuple] = []
         self._built_at = 0.0
+        self._rebuilding = False
         self._file_cache: Dict[str, str] = {}
 
     @staticmethod
@@ -69,6 +70,23 @@ class DesktopIconIndex:
         return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
     def _build(self):
+        self._map, self._normed, self._names = self._scan()
+
+    def _rebuild_in_background(self):
+        """Relectura periódica fuera del hilo de la interfaz: con muchos
+        Flatpak/Snap recorrer las carpetas de .desktop puede tardar. Mientras
+        tanto se sigue usando el índice anterior."""
+        try:
+            m, normed, names = self._scan()
+            self._map, self._normed, self._names = m, normed, names
+            # Los iconos que no se encontraron pueden estar ya instalados
+            self._file_cache = {}
+        except Exception:
+            pass
+        finally:
+            self._rebuilding = False
+
+    def _scan(self):
         m: Dict[str, str] = {}
         normed: Dict[str, str] = {}
         names: List[tuple] = []            # (nombre normalizado, icono) para parecidos
@@ -123,16 +141,19 @@ class DesktopIconIndex:
             m.setdefault(k, icon)          # el nombre/id del .desktop manda sobre el ejecutable
             nk = self.norm(k)
             if len(nk) >= 3: normed.setdefault(nk, icon)
-        self._map = m
-        self._normed = normed
-        self._names = names
+        return m, normed, names
 
     def icon_value_for(self, *names: str, fuzzy: bool = False) -> str:
         """Valor Icon= del .desktop que corresponde a alguno de los nombres
         (fuzzy: también parecidos, como último recurso)."""
-        if self._map is None or time.time() - self._built_at > 300:
-            # Se relee cada 5 min por si se instalan apps con KORVEX abierto
+        if self._map is None:
             self._build(); self._built_at = time.time()
+        elif time.time() - self._built_at > 300 and not self._rebuilding:
+            # Se relee cada 5 min por si se instalan apps con KORVEX abierto
+            # (en segundo plano: no congela la ventana)
+            self._rebuilding = True; self._built_at = time.time()
+            threading.Thread(target=self._rebuild_in_background, daemon=True,
+                             name="DesktopIconIndex").start()
         names = [n for n in names if n]
         names = [self.ALIASES.get(n.lower(), n) for n in names] + names
         for n in names:
@@ -156,7 +177,8 @@ class DesktopIconIndex:
         """Busca un nombre de icono como archivo: pixmaps, hicolor y cualquier
         tema instalado (para iconos que el tema actual no tiene)."""
         if not icon: return ""
-        if icon in self._file_cache: return self._file_cache[icon]
+        cache = self._file_cache
+        if icon in cache: return cache[icon]
         found = ""
         if os.path.isabs(icon):
             found = icon if os.path.isfile(icon) else ""
@@ -177,5 +199,5 @@ class DesktopIconIndex:
                     hits.sort(key=lambda h: [int(x) for x in re.findall(r"/(\d+)x\d+/", h)] or [0],
                               reverse=True)
                     found = hits[0]; break
-        self._file_cache[icon] = found
+        cache[icon] = found
         return found
