@@ -24,6 +24,7 @@ from korvex.audio.worker_graph import GraphMixin
 from korvex.audio.worker_meters import MetersMixin
 from korvex.audio.worker_mic import MicMixin
 from korvex.audio.worker_routing import RoutingMixin
+from korvex.i18n import tr
 from korvex.log import log, log_once
 
 
@@ -142,7 +143,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
             self._poll_loop()
         except Exception as e:
             log("ERROR", f"Fatal init: {e}")
-            self.error_occurred.emit(f"No se pudo preparar el audio: {e}")
+            self.error_occurred.emit(tr("No se pudo preparar el audio: {error}", error=e))
             # Deshacer lo que se llegara a crear y devolver la salida del
             # sistema a su sitio (stop() también emite finished)
             self.stop()
@@ -499,12 +500,12 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
 
     def _check_lock(self):
         if not self._running or self._reconnecting or self._stopping:
-            self.operation_finished.emit(False, "Sistema no listo"); return False
+            self.operation_finished.emit(False, tr("Sistema no listo")); return False
         if not self._ops_lock.acquire(timeout=2.0):
-            self.operation_finished.emit(False, "Sistema ocupado"); return False
+            self.operation_finished.emit(False, tr("Sistema ocupado")); return False
         if not self.pulse:
             self._ops_lock.release()
-            self.operation_finished.emit(False, "Sin conexión"); return False
+            self.operation_finished.emit(False, tr("Sin conexión")); return False
         return True
 
     def _unlock(self):

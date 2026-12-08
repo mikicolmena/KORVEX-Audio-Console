@@ -11,9 +11,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from korvex.actions import HELP_LINES
+from korvex.actions import CHANNEL_WORD, HELP_LINES, STEP
 from korvex.autostart import disable_autostart, enable_autostart, is_autostart_enabled
 from korvex.backup import describe, export_backup, read_backup
+from korvex.i18n import LANGUAGES, language, resolve, set_language, tr
 from korvex.meta import APP_COPYRIGHT, APP_NAME, APP_REPO_URL, APP_VERSION, LICENSE_TEXT
 from korvex.prefs import load_ui_prefs, save_ui_prefs
 from korvex.shortcuts import GlobalShortcuts
@@ -30,6 +31,7 @@ class SettingsPage(QWidget):
     ducking_changed = pyqtSignal(dict)
     auto_assign_changed = pyqtSignal(dict)
     import_requested = pyqtSignal(dict)         # copia de seguridad leída y confirmada
+    restart_requested = pyqtSignal()            # p. ej. tras cambiar el idioma
 
     def __init__(self, tray_available: bool = False, volume_cap: int = 0,
                  shortcuts_available: bool = False):
@@ -48,20 +50,21 @@ class SettingsPage(QWidget):
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
-        t = QLabel("Ajustes"); t.setObjectName("PageTitle"); l.addWidget(t)
+        t = QLabel(tr("Ajustes")); t.setObjectName("PageTitle"); l.addWidget(t)
         card = QFrame(); card.setObjectName("ChannelStrip")
         cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(8)
-        lbl_title = QLabel("Iniciar con el sistema"); lbl_title.setObjectName("SettingLabel")
+        lbl_title = QLabel(tr("Iniciar con el sistema")); lbl_title.setObjectName("SettingLabel")
         cl.addWidget(lbl_title)
-        lbl_hint = QLabel("Si se activa, KORVEX Audio Console se lanzará al iniciar sesión "
-                          "(crea un .desktop en ~/.config/autostart).")
+        lbl_hint = QLabel(tr("Si se activa, KORVEX Audio Console se lanzará al iniciar sesión "
+                          "(crea un .desktop en ~/.config/autostart)."))
         lbl_hint.setObjectName("SettingHint"); lbl_hint.setWordWrap(True)
         cl.addWidget(lbl_hint)
-        self.chk_autostart = QCheckBox("Activar autostart")
+        self.chk_autostart = QCheckBox(tr("Activar autostart"))
         self.chk_autostart.setChecked(is_autostart_enabled())
         self.chk_autostart.stateChanged.connect(self._on_autostart_toggled)
         cl.addWidget(self.chk_autostart)
         l.addWidget(card)
+        l.addWidget(self._build_language_card())
         l.addWidget(self._build_tray_card())
         l.addWidget(self._build_safety_card())
         l.addWidget(self._build_ducking_card())
@@ -86,10 +89,10 @@ class SettingsPage(QWidget):
     # ---------------- Volumen máximo de seguridad ----------------
     def _build_safety_card(self) -> QFrame:
         card, cl, _ = self._card(
-            "Volumen máximo de seguridad",
-            "Ningún canal podrá pasar de este volumen, ni desde KORVEX ni desde el control "
-            "de volumen del sistema. Evita sustos con los altavoces.")
-        self.chk_cap = QCheckBox("Limitar el volumen de los canales")
+            tr("Volumen máximo de seguridad"),
+            tr("Ningún canal podrá pasar de este volumen, ni desde KORVEX ni desde el control "
+            "de volumen del sistema. Evita sustos con los altavoces."))
+        self.chk_cap = QCheckBox(tr("Limitar el volumen de los canales"))
         self.chk_cap.setChecked(bool(self._volume_cap))
         cl.addWidget(self.chk_cap)
         row = QHBoxLayout(); row.setSpacing(12)
@@ -123,29 +126,29 @@ class SettingsPage(QWidget):
     # ---------------- Ducking ----------------
     def _build_ducking_card(self) -> QFrame:
         card, cl, _ = self._card(
-            "Ducking (bajar el resto cuando hablan)",
-            "Mientras suena un canal (p. ej. Discord), baja los que elijas (p. ej. Música y "
-            "Juego) y los vuelve a subir poco a poco cuando deja de sonar.")
+            tr("Ducking (bajar el resto cuando hablan)"),
+            tr("Mientras suena un canal (p. ej. Discord), baja los que elijas (p. ej. Música y "
+            "Juego) y los vuelve a subir poco a poco cuando deja de sonar."))
         self._duck_channels: Dict[str, str] = {}
         self._duck_cfg: dict = {}
-        self.chk_duck = QCheckBox("Activar ducking")
+        self.chk_duck = QCheckBox(tr("Activar ducking"))
         self.chk_duck.toggled.connect(lambda on: self._emit_duck(enabled=on))
         cl.addWidget(self.chk_duck)
         self.duck_box = QWidget(); self.duck_box.setStyleSheet("background: transparent;")
         dl = QVBoxLayout(self.duck_box); dl.setContentsMargins(0, 4, 0, 0); dl.setSpacing(10)
         row = QHBoxLayout(); row.setSpacing(12)
-        lt = QLabel("Cuando suene"); lt.setObjectName("SettingHint")
+        lt = QLabel(tr("Cuando suene")); lt.setObjectName("SettingHint")
         self.duck_trigger = no_wheel(QComboBox()); self.duck_trigger.setFixedWidth(220)
         self.duck_trigger.activated.connect(
             lambda i: self._emit_duck(trigger=self.duck_trigger.itemData(i)) if i >= 0 else None)
         row.addWidget(lt); row.addWidget(self.duck_trigger); row.addStretch()
         dl.addLayout(row)
-        lb = QLabel("bajar estos canales:"); lb.setObjectName("SettingHint"); dl.addWidget(lb)
+        lb = QLabel(tr("bajar estos canales:")); lb.setObjectName("SettingHint"); dl.addWidget(lb)
         self.duck_targets_box = QHBoxLayout(); self.duck_targets_box.setSpacing(16)
         self.duck_targets_box.addStretch()
         dl.addLayout(self.duck_targets_box)
         self._duck_checks: Dict[str, QCheckBox] = {}
-        self.duck_level = LabeledSlider("hasta el", 0, 90, 5, "%")
+        self.duck_level = LabeledSlider(tr("hasta el"), 0, 90, 5, "%")
         self.duck_level.committed.connect(lambda v: self._emit_duck(level=v))
         dl.addWidget(self.duck_level)
         cl.addWidget(self.duck_box)
@@ -231,36 +234,67 @@ class SettingsPage(QWidget):
             if i >= 0 and i != self.auto_combo.currentIndex():
                 self.auto_combo.setCurrentIndex(i)
 
+    # ---------------- Idioma ----------------
+    def _build_language_card(self) -> QFrame:
+        # Título en los dos idiomas: que se encuentre aunque no entiendas el actual
+        card, cl, _ = self._card("Idioma · Language", tr(
+            "Idioma de la interfaz. «Automático» usa el del sistema: español si tu "
+            "sistema está en español y, si no, inglés."))
+        row = QHBoxLayout()
+        self.lang_combo = no_wheel(QComboBox()); self.lang_combo.setFixedWidth(280)
+        for code, name in LANGUAGES:
+            self.lang_combo.addItem(name or tr("Automático (idioma del sistema)"), code)
+        i = self.lang_combo.findData(load_ui_prefs()["language"])
+        self.lang_combo.setCurrentIndex(max(0, i))
+        self.lang_combo.activated.connect(self._on_language)
+        row.addWidget(self.lang_combo); row.addStretch()
+        cl.addLayout(row)
+        return card
+
+    def _on_language(self, idx: int):
+        code = self.lang_combo.itemData(idx)
+        prefs = load_ui_prefs()
+        if prefs["language"] == code: return
+        prefs["language"] = code; save_ui_prefs(prefs)
+        if resolve(code) == language(): return          # (el que ya se ve)
+        # El aviso, en el idioma NUEVO (es el que la persona ha elegido entender)
+        old = language(); set_language(resolve(code))
+        title, text = tr("Idioma"), tr("El idioma cambiará al reiniciar KORVEX. ¿Reiniciar ahora?")
+        set_language(old)
+        if QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes:
+            self.restart_requested.emit()
+
     # ---------------- Atajos de teclado ----------------
     def _build_shortcuts_card(self) -> QFrame:
-        orders = "".join(f"<br><code>{html.escape(cmd)}</code> — {html.escape(desc)}"
+        orders = "".join(f"<br><code>{html.escape(cmd.replace('Canal', tr(CHANNEL_WORD)))}</code>"
+                         f" — {html.escape(tr(desc, step=STEP))}"
                          for cmd, desc in HELP_LINES)
         if self._shortcuts_available:
-            hint = ("Mutear un canal o el micrófono, subir o bajar el volumen, mutear todo o "
+            hint = (tr("Mutear un canal o el micrófono, subir o bajar el volumen, mutear todo o "
                     "mostrar la ventana desde cualquier sitio, también dentro de un juego. Las "
                     "acciones aparecen en <b>Preferencias del sistema → Atajos → KORVEX Audio "
                     "Console</b> sin ninguna tecla: tú eliges cuáles usar y KDE te avisa si "
-                    "chocan con otro atajo.")
+                    "chocan con otro atajo."))
         else:
-            hint = ("Tu escritorio no tiene el servicio de atajos de KDE, pero puedes crear "
-                    "atajos personalizados que ejecuten las órdenes de abajo.")
-        hint += ("<br><br>Para un Stream Deck, macros o atajos de otros escritorios: "
-                 "<code>korvex-audio-console --action ORDEN</code>" + orders)
-        card, cl, _ = self._card("Atajos de teclado", hint)
+            hint = (tr("Tu escritorio no tiene el servicio de atajos de KDE, pero puedes crear "
+                    "atajos personalizados que ejecuten las órdenes de abajo."))
+        hint += (tr("<br><br>Para un Stream Deck, macros o atajos de otros escritorios: "
+                 "<code>korvex-audio-console --action ORDEN</code>") + orders)
+        card, cl, _ = self._card(tr("Atajos de teclado"), hint)
         prefs = load_ui_prefs()
         if self._shortcuts_available:
-            self.chk_shortcuts = QCheckBox("Activar atajos globales")
+            self.chk_shortcuts = QCheckBox(tr("Activar atajos globales"))
             self.chk_shortcuts.setChecked(prefs["shortcuts_enabled"])
             cl.addWidget(self.chk_shortcuts)
-            self.btn_keys = QPushButton("Elegir teclas…")
+            self.btn_keys = QPushButton(tr("Elegir teclas…"))
             self.btn_keys.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_keys.setEnabled(prefs["shortcuts_enabled"])
             self.btn_keys.clicked.connect(self._open_key_settings)
             row = QHBoxLayout(); row.addWidget(self.btn_keys); row.addStretch()
             cl.addLayout(row)
             self.chk_shortcuts.toggled.connect(self._on_shortcuts_toggled)
-        self.chk_osd = QCheckBox("Mostrar un aviso en pantalla al usar un atajo "
-                                 "(p. ej. «Gaming 45 %»)")
+        self.chk_osd = QCheckBox(tr("Mostrar un aviso en pantalla al usar un atajo "
+                                 "(p. ej. «Gaming 45 %»)"))
         self.chk_osd.setChecked(prefs["osd_enabled"])
         self.chk_osd.toggled.connect(self._on_osd_toggled)
         cl.addWidget(self.chk_osd)
@@ -272,14 +306,14 @@ class SettingsPage(QWidget):
     # ---------------- Asignación automática de juegos ----------------
     def _build_auto_assign_card(self) -> QFrame:
         card, cl, _ = self._card(
-            "Juegos nuevos a su canal",
-            "Cuando abras un juego de Steam, Epic, GOG, Heroic o Lutris que KORVEX aún no "
+            tr("Juegos nuevos a su canal"),
+            tr("Cuando abras un juego de Steam, Epic, GOG, Heroic o Lutris que KORVEX aún no "
             "conoce, va directamente al canal que elijas. Luego puedes cambiarlo en "
-            "Aplicaciones como cualquier otra app.")
+            "Aplicaciones como cualquier otra app."))
         self._auto_cfg: dict = {}
         self._auto_channels: list = []
         row = QHBoxLayout(); row.setSpacing(12)
-        self.chk_auto = QCheckBox("Enviar los juegos nuevos a")
+        self.chk_auto = QCheckBox(tr("Enviar los juegos nuevos a"))
         self.chk_auto.toggled.connect(self._on_auto_toggled)
         self.auto_combo = no_wheel(QComboBox()); self.auto_combo.setFixedWidth(220)
         self.auto_combo.activated.connect(
@@ -303,13 +337,13 @@ class SettingsPage(QWidget):
     # ---------------- Copia de seguridad ----------------
     def _build_backup_card(self) -> QFrame:
         card, cl, _ = self._card(
-            "Copia de seguridad",
-            "Guarda en un archivo tus canales, asignaciones de apps, salidas, micrófono y "
-            "preferencias, para recuperarlos o llevarlos a otro equipo.")
+            tr("Copia de seguridad"),
+            tr("Guarda en un archivo tus canales, asignaciones de apps, salidas, micrófono y "
+            "preferencias, para recuperarlos o llevarlos a otro equipo."))
         row = QHBoxLayout(); row.setSpacing(12)
-        b_exp = QPushButton("Exportar ajustes…"); b_exp.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_exp = QPushButton(tr("Exportar ajustes…")); b_exp.setCursor(Qt.CursorShape.PointingHandCursor)
         b_exp.clicked.connect(self._export)
-        b_imp = QPushButton("Importar ajustes…"); b_imp.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_imp = QPushButton(tr("Importar ajustes…")); b_imp.setCursor(Qt.CursorShape.PointingHandCursor)
         b_imp.clicked.connect(self._import)
         row.addWidget(b_exp); row.addWidget(b_imp); row.addStretch()
         cl.addLayout(row)
@@ -317,31 +351,31 @@ class SettingsPage(QWidget):
 
     def _export(self):
         default = os.path.join(os.path.expanduser("~"),
-                               f"korvex-ajustes-{time.strftime('%Y-%m-%d')}.json")
-        path, _f = QFileDialog.getSaveFileName(self, "Exportar ajustes", default,
-                                               "Copia de KORVEX (*.json)")
+                               tr("korvex-ajustes-{date}.json", date=time.strftime("%Y-%m-%d")))
+        path, _f = QFileDialog.getSaveFileName(self, tr("Exportar ajustes"), default,
+                                               tr("Copia de KORVEX (*.json)"))
         if not path: return
         if not path.endswith(".json"): path += ".json"
         try:
             export_backup(path)
         except OSError as e:
-            QMessageBox.warning(self, "Exportar ajustes", f"No se pudo guardar:\n{e}")
+            QMessageBox.warning(self, tr("Exportar ajustes"), tr("No se pudo guardar:\n{error}", error=e))
             return
-        QMessageBox.information(self, "Exportar ajustes", f"Ajustes guardados en:\n{path}")
+        QMessageBox.information(self, tr("Exportar ajustes"), tr("Ajustes guardados en:\n{path}", path=path))
 
     def _import(self):
-        path, _f = QFileDialog.getOpenFileName(self, "Importar ajustes", os.path.expanduser("~"),
-                                               "Copia de KORVEX (*.json)")
+        path, _f = QFileDialog.getOpenFileName(self, tr("Importar ajustes"), os.path.expanduser("~"),
+                                               tr("Copia de KORVEX (*.json)"))
         if not path: return
         try:
             data = read_backup(path)
         except ValueError as e:
-            QMessageBox.warning(self, "Importar ajustes", str(e))
+            QMessageBox.warning(self, tr("Importar ajustes"), str(e))
             return
         ok = QMessageBox.question(
-            self, "Importar ajustes",
-            describe(data) + "\n\nTus ajustes actuales se sustituirán (se guarda una copia "
-            "por si acaso) y KORVEX se reiniciará. ¿Continuar?")
+            self, tr("Importar ajustes"),
+            describe(data) + "\n\n" + tr("Tus ajustes actuales se sustituirán (se guarda una "
+                                         "copia por si acaso) y KORVEX se reiniciará. ¿Continuar?"))
         if ok == QMessageBox.StandardButton.Yes:
             self.import_requested.emit(data)
 
@@ -352,22 +386,22 @@ class SettingsPage(QWidget):
 
     def _open_key_settings(self):
         if not GlobalShortcuts.open_settings():
-            QMessageBox.information(self, "Atajos de teclado",
-                "Abre Preferencias del sistema → Atajos → KORVEX Audio Console.")
+            QMessageBox.information(self, tr("Atajos de teclado"),
+                tr("Abre Preferencias del sistema → Atajos → KORVEX Audio Console."))
 
     # ---------------- Actualizaciones ----------------
     def _build_updates_card(self) -> QFrame:
         card, cl, _ = self._card(
-            "Actualizaciones",
-            "KORVEX mira en GitHub si hay una versión nueva y te avisa; puedes instalarla "
-            "con un clic (te pedirá tu contraseña).")
+            tr("Actualizaciones"),
+            tr("KORVEX mira en GitHub si hay una versión nueva y te avisa; puedes instalarla "
+            "con un clic (te pedirá tu contraseña)."))
         prefs = load_ui_prefs()
-        self.chk_updates = QCheckBox("Buscar actualizaciones automáticamente (al iniciar y cada 6 horas)")
+        self.chk_updates = QCheckBox(tr("Buscar actualizaciones automáticamente (al iniciar y cada 6 horas)"))
         self.chk_updates.setChecked(prefs["check_updates"])
         self.chk_updates.toggled.connect(self._on_updates_toggled)
         cl.addWidget(self.chk_updates)
         row = QHBoxLayout(); row.setSpacing(12)
-        self.btn_check = QPushButton("Buscar ahora")
+        self.btn_check = QPushButton(tr("Buscar ahora"))
         self.btn_check.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_check.clicked.connect(self._on_check_now)
         self.lbl_update = QLabel(""); self.lbl_update.setObjectName("SettingHint")
@@ -381,35 +415,35 @@ class SettingsPage(QWidget):
 
     def _on_check_now(self):
         self.btn_check.setEnabled(False)
-        self.lbl_update.setText("Buscando…")
+        self.lbl_update.setText(tr("Buscando…"))
         self.check_updates_requested.emit()
 
     def show_update_result(self, info: dict):
         self.btn_check.setEnabled(True)
         if info.get("error"):
-            self.lbl_update.setText(f"No se pudo comprobar: {info['error']}")
+            self.lbl_update.setText(tr("No se pudo comprobar: {error}", error=info["error"]))
         elif info.get("version"):
-            self.lbl_update.setText(f"Hay una versión nueva: {info['version']}")
+            self.lbl_update.setText(tr("Hay una versión nueva: {version}", version=info["version"]))
         else:
-            self.lbl_update.setText(f"Tienes la última versión ({APP_VERSION}).")
+            self.lbl_update.setText(tr("Tienes la última versión ({version}).", version=APP_VERSION))
 
     def _build_tray_card(self) -> QFrame:
         card = QFrame(); card.setObjectName("ChannelStrip")
         cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(8)
-        lbl = QLabel("Segundo plano"); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
-        hint = QLabel("El mezclador solo funciona mientras KORVEX está abierto. Con la "
+        lbl = QLabel(tr("Segundo plano")); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
+        hint = QLabel(tr("El mezclador solo funciona mientras KORVEX está abierto. Con la "
                       "bandeja del sistema puedes quitar la ventana de en medio sin "
-                      "cortar el enrutado de tus apps." if self._tray_available else
-                      "Tu escritorio no ofrece bandeja del sistema, así que estas "
-                      "opciones no están disponibles.")
+                      "cortar el enrutado de tus apps.") if self._tray_available else
+                      tr("Tu escritorio no ofrece bandeja del sistema, así que estas "
+                      "opciones no están disponibles."))
         hint.setObjectName("SettingHint"); hint.setWordWrap(True); cl.addWidget(hint)
         prefs = load_ui_prefs()
-        self.chk_tray_icon = QCheckBox("Mostrar el icono en la bandeja (mutear canales y el "
-                                       "micrófono desde su menú)")
+        self.chk_tray_icon = QCheckBox(tr("Mostrar el icono en la bandeja (mutear canales y el "
+                                       "micrófono desde su menú)"))
         self.chk_tray_icon.setChecked(prefs["tray_icon"])
-        self.chk_tray_close = QCheckBox("Al cerrar la ventana, seguir funcionando en la bandeja")
+        self.chk_tray_close = QCheckBox(tr("Al cerrar la ventana, seguir funcionando en la bandeja"))
         self.chk_tray_close.setChecked(prefs["tray_on_close"])
-        self.chk_start_min = QCheckBox("Iniciar minimizado en la bandeja (al arrancar con el sistema)")
+        self.chk_start_min = QCheckBox(tr("Iniciar minimizado en la bandeja (al arrancar con el sistema)"))
         self.chk_start_min.setChecked(prefs["start_minimized"])
         for chk in (self.chk_tray_icon, self.chk_tray_close, self.chk_start_min):
             chk.setEnabled(self._tray_available)
@@ -441,29 +475,29 @@ class SettingsPage(QWidget):
             head.addWidget(logo)
         names = QVBoxLayout(); names.setSpacing(2)
         lbl_name = QLabel(APP_NAME); lbl_name.setObjectName("SettingLabel")
-        lbl_ver = QLabel(f"Versión {APP_VERSION} · Parte del ecosistema KORVEX")
+        lbl_ver = QLabel(tr("Versión {version} · Parte del ecosistema KORVEX", version=APP_VERSION))
         lbl_ver.setObjectName("SettingHint")
         lbl_ver.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         names.addWidget(lbl_name); names.addWidget(lbl_ver)
         head.addLayout(names, 1)
         cl.addLayout(head)
 
-        legal = QLabel(f"{APP_COPYRIGHT}. Software libre bajo licencia MIT. "
-                       "Se ofrece «tal cual», sin garantía de ningún tipo.")
+        legal = QLabel(APP_COPYRIGHT + ". " + tr("Software libre bajo licencia MIT. "
+                                                 "Se ofrece «tal cual», sin garantía de ningún tipo."))
         legal.setObjectName("SettingHint"); legal.setWordWrap(True)
         cl.addWidget(legal)
 
         btns = QHBoxLayout(); btns.setSpacing(10)
-        b_lic = QPushButton("Ver licencia"); b_lic.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_lic = QPushButton(tr("Ver licencia")); b_lic.setCursor(Qt.CursorShape.PointingHandCursor)
         b_lic.clicked.connect(self._show_license)
-        b_src = QPushButton("Código fuente"); b_src.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_src = QPushButton(tr("Código fuente")); b_src.setCursor(Qt.CursorShape.PointingHandCursor)
         b_src.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(APP_REPO_URL)))
         btns.addWidget(b_lic); btns.addWidget(b_src); btns.addStretch()
         cl.addLayout(btns)
         return card
 
     def _show_license(self):
-        dlg = QDialog(self); dlg.setWindowTitle("Licencia"); dlg.resize(620, 520)
+        dlg = QDialog(self); dlg.setWindowTitle(tr("Licencia")); dlg.resize(620, 520)
         dl = QVBoxLayout(dlg); dl.setContentsMargins(24, 24, 24, 24); dl.setSpacing(14)
         txt = QPlainTextEdit(LICENSE_TEXT); txt.setReadOnly(True)
         txt.setStyleSheet(f"background-color: {PANEL_BG}; border: 1px solid {BORDER}; "
@@ -478,13 +512,13 @@ class SettingsPage(QWidget):
         enabled = (state == Qt.CheckState.Checked.value) or (state == 2)
         if enabled:
             if not enable_autostart():
-                QMessageBox.warning(self, "Error", "No se pudo activar el autostart.")
+                QMessageBox.warning(self, tr("Error"), tr("No se pudo activar el autostart."))
                 self.chk_autostart.blockSignals(True)
                 self.chk_autostart.setChecked(False)
                 self.chk_autostart.blockSignals(False)
         else:
             if not disable_autostart():
-                QMessageBox.warning(self, "Error", "No se pudo desactivar el autostart.")
+                QMessageBox.warning(self, tr("Error"), tr("No se pudo desactivar el autostart."))
                 self.chk_autostart.blockSignals(True)
                 self.chk_autostart.setChecked(True)
                 self.chk_autostart.blockSignals(False)

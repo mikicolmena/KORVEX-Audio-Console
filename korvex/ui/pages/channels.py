@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
 
 from korvex.audio.filters import eq_is_flat
 from korvex.audio.models import ChannelInfo
+from korvex.i18n import tr
 from korvex.ui.dialogs import AddChannelDialog, DeleteConfirmDialog, EqDialog
 from korvex.ui.style import BORDER, STRIP_HEADER_H, STRIP_MAX_W, STRIP_MIN_H, STRIP_MIN_W
 from korvex.ui.widgets import PeakMeter
@@ -128,7 +129,7 @@ class ChannelStrip(QFrame):
         self.btn_eq = QPushButton("EQ"); self.btn_eq.setObjectName("EqBtn")
         self.btn_eq.setFixedSize(36, 32)
         self.btn_eq.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_eq.setToolTip("Ecualizador del canal")
+        self.btn_eq.setToolTip(tr("Ecualizador del canal"))
         self.btn_eq.clicked.connect(lambda: self.eq_requested.emit(self.sink_name))
         self.btn_eq.hide()                     # se muestra si hay filtros (PipeWire)
         self._eq: list = [0.0, 0.0, 0.0]
@@ -162,7 +163,7 @@ class ChannelStrip(QFrame):
             self.volume_changed.emit(self.sink_name, v)
 
     def _tooltip(self, name: str) -> str:
-        return name if self.is_system else f"{name}\nArrastra para cambiarlo de sitio"
+        return name if self.is_system else name + "\n" + tr("Arrastra para cambiarlo de sitio")
 
     def set_eq_state(self, eq: list, supported: bool):
         self._eq = list(eq)
@@ -174,9 +175,10 @@ class ChannelStrip(QFrame):
         if self.btn_eq.property("active") != active:
             self.btn_eq.setProperty("active", active)
             self.btn_eq.style().unpolish(self.btn_eq); self.btn_eq.style().polish(self.btn_eq)
-        tip = "Ecualizador del canal" + ("" if not active else
-              " (activo: " + ", ".join(f"{n} {g:+g} dB" for n, g in
-                                       zip(("graves", "medios", "agudos"), eq) if g) + ")")
+        tip = tr("Ecualizador del canal") + ("" if not active else
+              tr(" (activo: {bands})", bands=", ".join(
+                  f"{n} {g:+g} dB" for n, g in
+                  zip((tr("graves"), tr("medios"), tr("agudos")), eq) if g)))
         if self.btn_eq.toolTip() != tip: self.btn_eq.setToolTip(tip)
 
     def set_dragging(self, on: bool):
@@ -184,7 +186,7 @@ class ChannelStrip(QFrame):
         self.style().unpolish(self); self.style().polish(self)
 
     def _ask_rename(self):
-        name, ok = QInputDialog.getText(self, "Renombrar", "Nuevo nombre:",
+        name, ok = QInputDialog.getText(self, tr("Renombrar"), tr("Nuevo nombre:"),
                                         text=self._current_name)
         if ok and name.strip():
             self.rename_requested.emit(self.sink_name, name.strip())
@@ -243,9 +245,9 @@ class ChannelsPage(QWidget):
     def _build_ui(self):
         l = QVBoxLayout(self); l.setContentsMargins(30, 30, 30, 30); l.setSpacing(20)
         header = QHBoxLayout()
-        t = QLabel("Mezclador de Canales"); t.setObjectName("PageTitle")
+        t = QLabel(tr("Mezclador de Canales")); t.setObjectName("PageTitle")
         header.addWidget(t); header.addStretch()
-        b = QPushButton("+ Añadir Canal"); b.setObjectName("PrimaryBtn")
+        b = QPushButton(tr("+ Añadir Canal")); b.setObjectName("PrimaryBtn")
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.clicked.connect(self._on_add); header.addWidget(b)
         l.addLayout(header)
@@ -379,7 +381,7 @@ class ChannelsPage(QWidget):
     def _open_eq(self, sn: str):
         strip = self.strips.get(sn)
         if strip is None: return
-        dlg = EqDialog(f"Ecualizador de «{strip._current_name}»", strip._eq, self)
+        dlg = EqDialog(tr("Ecualizador de «{name}»", name=strip._current_name), strip._eq, self)
         dlg.eq_changed.connect(lambda eq, sn=sn: self.channel_eq_requested.emit(sn, eq))
         dlg.exec()
 

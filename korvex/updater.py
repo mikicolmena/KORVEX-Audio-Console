@@ -5,6 +5,7 @@ import json, os, re, shutil, subprocess, sys
 
 from PyQt6.QtCore import QObject, QUrl, pyqtSignal
 
+from korvex.i18n import tr
 from korvex.meta import APP_REPO_URL, APP_VERSION
 
 
@@ -84,23 +85,23 @@ class UpdateChecker(QObject):
                 if not self.busy(): self.latest = {}
                 self.checked.emit({})
         except Exception as e:
-            self.checked.emit({"error": f"respuesta no válida: {e}"})
+            self.checked.emit({"error": tr("respuesta no válida: {error}", error=e)})
 
     # ---------------- Descarga + instalación ----------------
     def install(self):
         if self.busy(): return
         info = self.latest
         if not info.get("deb_url"):
-            self.install_finished.emit(False, "Esta versión no tiene paquete .deb"); return
+            self.install_finished.emit(False, tr("Esta versión no tiene paquete .deb")); return
         if not re.fullmatch(r"[\w.+-]+\.deb", info.get("deb_name", "")):
-            self.install_finished.emit(False, "Nombre de paquete no válido"); return
-        self.progress.emit("Descargando…")
+            self.install_finished.emit(False, tr("Nombre de paquete no válido")); return
+        self.progress.emit(tr("Descargando…"))
         self._dl_reply = self._nam.get(self._request(info["deb_url"]))
         self._dl_reply.downloadProgress.connect(self._on_dl_progress)
         self._dl_reply.finished.connect(self._on_downloaded)
 
     def _on_dl_progress(self, got, total):
-        if total > 0: self.progress.emit(f"Descargando… {int(got * 100 / total)} %")
+        if total > 0: self.progress.emit(tr("Descargando… {pct} %", pct=int(got * 100 / total)))
 
     def _on_downloaded(self):
         reply, self._dl_reply = self._dl_reply, None
@@ -108,21 +109,22 @@ class UpdateChecker(QObject):
         reply.deleteLater()
         from PyQt6.QtNetwork import QNetworkReply
         if reply.error() != QNetworkReply.NetworkError.NoError:
-            self.install_finished.emit(False, f"No se pudo descargar: {reply.errorString()}"); return
+            self.install_finished.emit(False, tr("No se pudo descargar: {error}",
+                                                 error=reply.errorString())); return
         data = bytes(reply.readAll())
         info = self.latest
         import hashlib
         digest = hashlib.sha256(data).hexdigest()
         if info.get("sha256") and digest != info["sha256"]:
-            self.install_finished.emit(False, "El archivo descargado no coincide con el "
-                                              "publicado (suma SHA-256). No se instala."); return
+            self.install_finished.emit(False, tr("El archivo descargado no coincide con el "
+                                              "publicado (suma SHA-256). No se instala.")); return
         folder = os.path.expanduser("~/.cache/korvex-audio-console/updates")
         path = os.path.join(folder, info["deb_name"])
         try:
             os.makedirs(folder, exist_ok=True)
             with open(path, "wb") as f: f.write(data)
         except OSError as e:
-            self.install_finished.emit(False, f"No se pudo guardar: {e}"); return
+            self.install_finished.emit(False, tr("No se pudo guardar: {error}", error=e)); return
         # Que sea de verdad nuestro paquete y la versión anunciada
         try:
             out = subprocess.run(["dpkg-deb", "-f", path, "Package", "Version"],
@@ -131,14 +133,14 @@ class UpdateChecker(QObject):
         except Exception:
             fields = {}
         if fields.get("Package") != self.PKG or fields.get("Version") != info["version"]:
-            self.install_finished.emit(False, "El paquete descargado no es válido."); return
+            self.install_finished.emit(False, tr("El paquete descargado no es válido.")); return
         self._install_deb(path)
 
     def _install_deb(self, path: str):
         from PyQt6.QtCore import QProcess
         if not shutil.which("pkexec"):
-            self.install_finished.emit(False, "Falta pkexec (polkit) para pedir permisos."); return
-        self.progress.emit("Instalando… (introduce tu contraseña)")
+            self.install_finished.emit(False, tr("Falta pkexec (polkit) para pedir permisos.")); return
+        self.progress.emit(tr("Instalando… (introduce tu contraseña)"))
         self._proc = QProcess(self)
         self._proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self._proc.finished.connect(self._on_installed)
@@ -149,9 +151,10 @@ class UpdateChecker(QObject):
         out = bytes(self._proc.readAll()).decode(errors="replace") if self._proc else ""
         self._proc = None
         if code == 0:
-            self.install_finished.emit(True, "Actualización instalada")
+            self.install_finished.emit(True, tr("Actualización instalada"))
         elif code in (126, 127):
-            self.install_finished.emit(False, "Instalación cancelada (no se dio permiso).")
+            self.install_finished.emit(False, tr("Instalación cancelada (no se dio permiso)."))
         else:
             last = "\n".join(out.strip().splitlines()[-4:])
-            self.install_finished.emit(False, f"apt terminó con error {code}.\n{last}")
+            self.install_finished.emit(False, tr("apt terminó con error {code}.", code=code)
+                                       + "\n" + last)

@@ -13,7 +13,8 @@ UI_DEFAULTS = {"tray_on_close": False, "start_minimized": False,
                "tray_icon": False,               # icono en la bandeja con control rápido
                "shortcuts_enabled": False,       # atajos globales de KDE
                "osd_enabled": False,             # aviso en pantalla al usar un atajo
-               "check_updates": True, "last_update_check": 0.0}
+               "check_updates": True, "last_update_check": 0.0,
+               "language": "auto"}               # "auto" (el del sistema), "es" o "en"
 
 def _ui_prefs_path() -> str:
     return os.path.expanduser("~/.config/korvex-audio-console/ui.json")

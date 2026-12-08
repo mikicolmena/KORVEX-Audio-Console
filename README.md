@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.8.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.9.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -17,6 +17,8 @@ sin tocar la configuración de audio de tu sistema.
 [**Descargar**](../../releases/latest) · [Instalación](#-instalación) · [Uso](#-uso) · [Cómo funciona](#-cómo-funciona) · [Problemas](#-problemas-frecuentes)
 
 </div>
+
+> 🇬🇧 **English:** KORVEX Audio Console is a virtual audio mixer for Linux (PipeWire/PulseAudio) built for streaming: create channels (Game, Music, Discord…), send each app to one, and control their volume separately, with a virtual microphone (noise reduction, EQ, voice changer), dual output, ducking and global shortcuts. **The app is available in English and Spanish** (automatic, or choose it in *Settings → Language*). Install the `.deb` from [Releases](../../releases/latest) with `sudo apt install ./korvex-audio-console_*_all.deb`.
 
 ---
 
@@ -81,6 +83,7 @@ sin tocar la configuración de audio de tu sistema.
 - **Control rápido desde la bandeja**: mutear cada canal, todo o el micro sin abrir la ventana
 - **Juegos nuevos a su canal**: los juegos de Steam, Epic, GOG, Heroic o Lutris pueden ir solos al canal que elijas
 - **Copia de seguridad**: exporta e importa todos tus ajustes
+- **En español e inglés**: automático según tu sistema, o elígelo en Ajustes
 - **Actualización con un clic** cuando sale una versión nueva
 
 </td>

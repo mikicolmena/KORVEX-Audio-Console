@@ -10,6 +10,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
+from korvex.i18n import tr
 from korvex.meta import APP_NAME
 
 
@@ -73,7 +74,8 @@ class TrayController(QObject):
             else bool(mic.get("system_mute"))
         mic_key = (bool(mic.get("enabled")), mic_muted)
         key = (tuple((sn, n, m) for sn, n, m, _v in chans), mic_key)
-        tip = APP_NAME + "".join(f"\n{n}: {'silenciado' if m else f'{v} %'}" for _s, n, m, v in chans)
+        tip = APP_NAME + "".join(f"\n{n}: {tr('silenciado') if m else f'{v} %'}"
+                                 for _s, n, m, v in chans)
         if self.tray.toolTip() != tip:
             self.tray.setToolTip(tip)
         if key == self._key:
@@ -81,21 +83,21 @@ class TrayController(QObject):
         self._key = key
         m = self._menu
         m.clear()
-        m.addAction("Mostrar KORVEX Audio Console", self.show_requested.emit)
+        m.addAction(tr("Mostrar KORVEX Audio Console"), self.show_requested.emit)
         if chans:
-            m.addSection("Canales")
+            m.addSection(tr("Canales"))
             for sn, name, muted, _v in chans:
                 a = m.addAction(name)
                 a.setCheckable(True); a.setChecked(not muted)     # marcado = suena
-                a.setToolTip("Marcado: suena. Sin marcar: silenciado")
+                a.setToolTip(tr("Marcado: suena. Sin marcar: silenciado"))
                 a.triggered.connect(lambda _c=False, sn=sn: self.action_requested.emit(f"mute:{sn}"))
             all_muted = all(muted for _s, _n, muted, _v in chans)
-            m.addAction("Activar todo el sonido" if all_muted else "Silenciar todo",
+            m.addAction(tr("Activar todo el sonido") if all_muted else tr("Silenciar todo"),
                         lambda: self.action_requested.emit("mute:*"))
-        m.addSection("Micrófono")
-        a = m.addAction("Micrófono")
+        m.addSection(tr("Micrófono"))
+        a = m.addAction(tr("Micrófono"))
         a.setCheckable(True); a.setChecked(not mic_muted)
-        a.setToolTip("KORVEX Mic si está activado; si no, el micrófono del sistema")
+        a.setToolTip(tr("KORVEX Mic si está activado; si no, el micrófono del sistema"))
         a.triggered.connect(lambda _c=False: self.action_requested.emit("mic:mute"))
         m.addSeparator()
-        m.addAction("Salir", self.quit_requested.emit)
+        m.addAction(tr("Salir"), self.quit_requested.emit)

@@ -3,6 +3,33 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.9.0] — 2026-12-08 · KORVEX en inglés
+
+#### Novedades
+
+- **KORVEX en inglés.** Toda la interfaz está ahora también en inglés: menús, páginas, ajustes, diálogos, mensajes de error, el menú de la bandeja, el aviso en pantalla de los atajos, los nombres de los atajos en KDE y el actualizador.
+- **Idioma automático.** Por defecto KORVEX usa el idioma del sistema: en español si tu sistema está en español y en inglés si está en cualquier otro idioma. Para ti no cambia nada: tu sistema está en español.
+- **Selector de idioma** en *Ajustes*, en una tarjeta llamada «Idioma · Language». Se llama así en los dos idiomas para que la encuentre cualquiera, aunque la app esté en el idioma que no entiende. Las opciones son *Automático*, *Español* y *English*. Al cambiarlo, KORVEX ofrece reiniciarse para aplicarlo. Esa pregunta ya sale en el idioma elegido.
+- **Botones estándar en tu idioma.** Los botones de los diálogos («Aceptar», «Cancelar», «Sí», «No») salen ahora en el idioma de la app. Antes podían salir en inglés aunque todo lo demás estuviera en español.
+
+#### Mejoras
+
+- **Mensajes de error más claros.** Algunos usaban palabras técnicas:
+  - «No se pudo crear sink» → «No se pudo crear el canal»;
+  - «No se pudo crear loopback» → «No se pudo conectar el canal a la mezcla»;
+  - «Sink no existe» → «Ese dispositivo no existe».
+- **Resumen en inglés en el README**, para quien llegue al proyecto sin saber español.
+- **Preparada para más idiomas.** Añadir otro es crear un archivo con sus traducciones; la guía de arquitectura explica cómo.
+- **Pruebas automáticas que vigilan las traducciones.** Fallan si un texto se queda sin traducir, si sobra alguna traducción, o si una traducción pierde una variable (como el nombre del canal) o una etiqueta de formato. También construyen toda la interfaz en inglés y buscan textos que se hayan quedado en español. Al hacerlo encontraron uno: en la ayuda de órdenes de atajos, el ejemplo seguía diciendo `mute:Canal`; ahora en inglés dice `mute:Channel`. En total hay 380 comprobaciones.
+- **Código ordenado:** importaciones en orden alfabético en todos los módulos.
+
+#### Cómo se ha comprobado
+
+- La app se ha arrancado con el sistema en inglés en un entorno de audio de pruebas: funciona, responde a las órdenes de atajos y se cierra sin dejar nada suelto.
+- Se han revisado capturas de las páginas en inglés: todos los textos caben.
+
+Tus canales, asignaciones y ajustes se mantienen.
+
 ## [1.8.0] — 2026-12-08 · Reducción de ruido del micrófono
 
 #### Novedades

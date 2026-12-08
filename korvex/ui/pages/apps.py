@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from korvex.apps.icons import DesktopIconIndex
+from korvex.i18n import N_, tr
 from korvex.ui.style import ROW_HEIGHT, TEXT_MUTED
 from korvex.ui.widgets import AppVolumeWidget, no_wheel
 
@@ -20,7 +21,7 @@ class ProcessTable(QTableWidget):
     volume_requested = pyqtSignal(str, int)  # (app_key, volumen)
     mute_requested = pyqtSignal(str)         # app_key
     COL_ICON, COL_NAME, COL_VOL, COL_CHANNEL, COL_MUTE = range(5)
-    UNROUTED_LABEL = "— Fuera del mezclador —"
+    UNROUTED_LABEL = N_("— Fuera del mezclador —")
     ENGINE_ICONS = {"chromium", "chromium-browser", "google-chrome", "chrome",
                     "electron", "org.chromium.chromium"}
     ENGINE_BINARIES = {"chromium", "chromium-browser", "chrome", "google-chrome",
@@ -33,7 +34,7 @@ class ProcessTable(QTableWidget):
         self._desktop_icons = DesktopIconIndex()
 
         self.setColumnCount(5)
-        self.setHorizontalHeaderLabels(["", "APLICACIÓN", "VOLUMEN", "CANAL DE AUDIO", ""])
+        self.setHorizontalHeaderLabels(["", tr("APLICACIÓN"), tr("VOLUMEN"), tr("CANAL DE AUDIO"), ""])
         hh = self.horizontalHeader()
         for col, width in ((self.COL_ICON, 44), (self.COL_VOL, 230),
                            (self.COL_CHANNEL, 220), (self.COL_MUTE, 100)):
@@ -60,8 +61,8 @@ class ProcessTable(QTableWidget):
         self.mute_btns: Dict[str, QPushButton] = {}
         # Mensaje cuando no hay ninguna app sonando (si no, la tabla vacía
         # parece rota)
-        self._empty_hint = QLabel("Aún no hay ninguna app con audio.\n"
-                                  "Reproduce algo y aparecerá aquí.", self.viewport())
+        self._empty_hint = QLabel(tr("Aún no hay ninguna app con audio.\n"
+                                     "Reproduce algo y aparecerá aquí."), self.viewport())
         self._empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10.5pt;")
         self._empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -184,7 +185,7 @@ class ProcessTable(QTableWidget):
         btn.setCheckable(True); btn.setFixedSize(64, 28)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setToolTip("Silenciar solo esta app")
+        btn.setToolTip(tr("Silenciar solo esta app"))
         btn.clicked.connect(lambda _c=False, k=app_key: self.mute_requested.emit(k))
         self.setCellWidget(row, self.COL_MUTE, self._centered(btn, 0))
         self.mute_btns[app_key] = btn
@@ -222,10 +223,10 @@ class ProcessTable(QTableWidget):
         if proc.app_key.startswith("steam:"):
             tip.append(f"Steam · AppID {proc.app_key.split(':', 1)[1]}")
         if proc.binary and proc.binary.lower() != proc.name.lower():
-            tip.append(f"Proceso: {proc.binary}")
+            tip.append(tr("Proceso: {binary}", binary=proc.binary))
         if proc.stream_count > 1:
-            tip.append(f"{proc.stream_count} flujos de audio agrupados"
-                       + (" (en canales distintos)" if proc.mixed_channels else ""))
+            tip.append(tr("{n} flujos de audio agrupados", n=proc.stream_count)
+                       + (tr(" (en canales distintos)") if proc.mixed_channels else ""))
         tip = "\n".join(tip)
         if it1.toolTip() != tip:
             it1.setToolTip(tip)
@@ -254,7 +255,7 @@ class ProcessTable(QTableWidget):
     def _fill_combo(self, combo: QComboBox, ch_map, unrouted: bool):
         combo.blockSignals(True); combo.clear()
         if unrouted:
-            combo.addItem(self.UNROUTED_LABEL, "")
+            combo.addItem(tr(self.UNROUTED_LABEL), "")
             item = combo.model().item(0)
             if item is not None:
                 item.setEnabled(False)  # no se puede elegir, solo informa
@@ -275,9 +276,9 @@ class AppsPage(QWidget):
         self.worker = worker
         l = QVBoxLayout(self); l.setContentsMargins(30, 30, 30, 30); l.setSpacing(20)
         h = QHBoxLayout()
-        t = QLabel("Aplicaciones"); t.setObjectName("PageTitle")
+        t = QLabel(tr("Aplicaciones")); t.setObjectName("PageTitle")
         h.addWidget(t); h.addStretch()
-        hint = QLabel("Volumen y canal de cada app")
+        hint = QLabel(tr("Volumen y canal de cada app"))
         hint.setObjectName("SubTitle"); h.addWidget(hint)
         l.addLayout(h)
         self.table = ProcessTable()

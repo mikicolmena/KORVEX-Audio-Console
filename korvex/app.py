@@ -11,8 +11,10 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from korvex.autostart import migrate_legacy_install
 from korvex.backup import apply_backup
+from korvex.i18n import language, resolve, set_language, tr
 from korvex.log import log, setup_file_log
 from korvex.meta import APP_NAME, APP_VERSION
+from korvex.prefs import load_ui_prefs
 from korvex.ui.branding import app_icon
 from korvex.ui.main_window import MainWindow
 from korvex.ui.splash import SplashScreen
@@ -102,6 +104,10 @@ def main():
     # En Wayland el icono de la barra de tareas sale del .desktop con este nombre
     app.setDesktopFileName("korvex-audio-console")
 
+    # Idioma: lo primero, antes de crear ningún texto
+    set_language(resolve(load_ui_prefs()["language"]))
+    _install_qt_translator(app)
+
     action = _arg_value("--action")
     if action is None:
         # (las llamadas --action duran un instante: no ensucian el registro)
@@ -111,7 +117,7 @@ def main():
         # korvex-audio-console --action mute:Gaming (para atajos de cualquier escritorio)
         if _notify_running_instance(action.strip() or "show"):
             sys.exit(0)
-        print("KORVEX Audio Console no está abierto.", file=sys.stderr)
+        print(tr("KORVEX Audio Console no está abierto."), file=sys.stderr)
         sys.exit(1)
     if _notify_running_instance():
         log("START", "Ya hay una ventana abierta: se muestra esa")
@@ -123,9 +129,9 @@ def main():
         log("START", f"Ya hay otra KORVEX abierta (PID {other})")
         app.setStyleSheet(STYLESHEET)
         QMessageBox.warning(None, APP_NAME,
-            "KORVEX Audio Console ya se está ejecutando (probablemente una versión "
+            tr("KORVEX Audio Console ya se está ejecutando (probablemente una versión "
             "anterior).\n\nCiérrala antes de abrir esta para no perder el enrutado "
-            "de tus apps.")
+            "de tus apps."))
         sys.exit(0)
 
     icon = app_icon()
@@ -141,8 +147,8 @@ def main():
     err = _wait_for_audio_server()
     if err is not None:
         if splash is not None: splash.close()
-        QMessageBox.critical(None, "Error",
-            f"No se pudo conectar con el servidor de audio (PipeWire/PulseAudio):\n{err}")
+        QMessageBox.critical(None, tr("Error"),
+            tr("No se pudo conectar con el servidor de audio (PipeWire/PulseAudio):") + f"\n{err}")
         sys.exit(1)
     w = MainWindow()
 
@@ -222,6 +228,21 @@ def main():
         sys.stdout.flush(); sys.stderr.flush()
         os.execv(*_restart_command())
     sys.exit(code)
+
+
+def _install_qt_translator(app):
+    """Traducción de los textos propios de Qt (botones Aceptar/Cancelar, Sí/No
+    de los diálogos estándar) al idioma de la app."""
+    from PyQt6.QtCore import QLibraryInfo, QTranslator
+    lang = language()
+    if lang == "en":
+        return                                   # Qt viene en inglés
+    tr_ = QTranslator(app)
+    for d in (QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath),
+              "/usr/share/qt6/translations"):
+        if tr_.load(f"qtbase_{lang}", d):
+            app.installTranslator(tr_)
+            return
 
 
 def _restart_command() -> tuple:

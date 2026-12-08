@@ -10,6 +10,8 @@ korvex/
 ├── app.py                   main(): instancia única, señales, pantalla de carga
 ├── meta.py                  nombre, VERSIÓN (única fuente) y licencia
 ├── log.py                   registro en consola y en ~/.local/state/korvex-audio-console/
+├── i18n.py                  idioma de la interfaz: tr() y N_()
+├── locale/en.py             traducción al inglés
 ├── prefs.py                 preferencias de la interfaz (ui.json)
 ├── autostart.py             arranque con el sistema
 ├── shortcuts.py             atajos globales (KDE, kglobalaccel)
@@ -108,7 +110,7 @@ Cada archivo tiene un único dueño, para que nunca escriban dos hilos el mismo.
 - **Nunca dejar el audio del sistema roto**: al cerrar se devuelven las apps a
   su salida y se quitan los módulos y procesos `korvex_*`, y al arrancar se
   limpian los restos de un cierre brusco.
-- **Interfaz en español** (por ahora): los textos van en el código.
+- **Textos visibles siempre con `tr()`** (ver «Idiomas» abajo). El registro no se traduce.
 - Lo que se crea en PipeWire lleva el prefijo `korvex_`, para reconocerlo.
 
 ## Añadir cosas
@@ -131,6 +133,21 @@ de KDE, `--action` y el menú de la bandeja.
 **Un ajuste nuevo**: si es del audio, en `config.json` (con lectura saneada en
 un `_xxx_cfg()` como `_mic_cfg`); si es solo de la interfaz, en
 `UI_DEFAULTS` de `prefs.py`. Valor por defecto: desactivado.
+
+## Idiomas
+
+Los textos se escriben en español dentro de `tr("…")`; con la app en inglés,
+`tr` los busca en `korvex/locale/en.py`. Con variables, marcadores con nombre:
+`tr("{name}: silenciado", name=canal)`. Las constantes que se crean al importar
+(listas de estilos, rutas…) se marcan con `N_("…")` y se traducen al usarlas:
+`tr(texto)`. El idioma se elige al arrancar (`app.main`), así que cambiarlo
+requiere reiniciar.
+
+`tests/test_i18n.py` falla si un texto no tiene traducción, si sobra alguna, si
+no coinciden los marcadores o las etiquetas HTML, y construye toda la interfaz
+en inglés buscando textos en español. Para ver la lista de textos:
+`python3 tests/i18n_keys.py`. Para añadir otro idioma: un `locale/xx.py`
+con el mismo formato y una entrada en `i18n.LANGUAGES`.
 
 ## Pruebas y publicación
 

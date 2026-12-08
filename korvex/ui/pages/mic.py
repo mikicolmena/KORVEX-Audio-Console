@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 )
 
 from korvex.audio.filters import EQ_MAX_DB, NOISE_MAX
+from korvex.i18n import N_, tr
 from korvex.ui.dialogs import EqDialog
 from korvex.ui.widgets import LabeledSlider, PeakMeter, no_wheel
 
@@ -15,8 +16,8 @@ class MicPage(QWidget):
     """Micrófono: KORVEX lo pasa por un ecualizador (y, si quieres, un cambio
     de tono) y lo ofrece como «KORVEX Mic» para Discord, OBS, etc."""
     mic_changed = pyqtSignal(dict)
-    PRESETS = (("Plano", [0, 0, 0]), ("Voz de radio", [5, -2, 3]),
-               ("Más clara", [-3, 2, 5]), ("Más grave", [6, 0, -3]))
+    PRESETS = ((N_("Plano"), [0, 0, 0]), (N_("Voz de radio"), [5, -2, 3]),
+               (N_("Más clara"), [-3, 2, 5]), (N_("Más grave"), [6, 0, -3]))
 
     def __init__(self):
         super().__init__()
@@ -28,14 +29,14 @@ class MicPage(QWidget):
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
-        t = QLabel("Micrófono"); t.setObjectName("PageTitle"); l.addWidget(t)
-        s = QLabel("Tu micro con ecualizador y cambio de voz. En Discord, OBS o cualquier app "
-                   "elige «KORVEX Mic» como micrófono.")
+        t = QLabel(tr("Micrófono")); t.setObjectName("PageTitle"); l.addWidget(t)
+        s = QLabel(tr("Tu micro con ecualizador y cambio de voz. En Discord, OBS o cualquier app "
+                   "elige «KORVEX Mic» como micrófono."))
         s.setObjectName("SubTitle"); s.setWordWrap(True); l.addWidget(s)
 
         # ---- Micro ----
-        card, cl = self._card("KORVEX Mic")
-        self.chk_enable = QCheckBox("Activar KORVEX Mic")
+        card, cl = self._card(tr("KORVEX Mic"))
+        self.chk_enable = QCheckBox(tr("Activar KORVEX Mic"))
         self.chk_enable.toggled.connect(lambda on: self.mic_changed.emit({"enabled": on}))
         cl.addWidget(self.chk_enable)
         self.box = QWidget(); self.box.setStyleSheet("background: transparent;")
@@ -45,7 +46,7 @@ class MicPage(QWidget):
             lambda i: self.mic_changed.emit({"source": self.combo.itemData(i)}) if i >= 0 else None)
         bl.addWidget(self.combo)
         vrow = QHBoxLayout(); vrow.setSpacing(12)
-        self.vol = LabeledSlider("Volumen", 0, 100, 1, "%", live=True, stretch=False)
+        self.vol = LabeledSlider(tr("Volumen"), 0, 100, 1, "%", live=True, stretch=False)
         self.vol.committed.connect(lambda v: self.mic_changed.emit({"volume": v}))
         self.btn_mute = QPushButton("MUTE"); self.btn_mute.setObjectName("AppMuteBtn")
         self.btn_mute.setCheckable(True); self.btn_mute.setFixedSize(64, 28)
@@ -62,61 +63,61 @@ class MicPage(QWidget):
         l.addWidget(card)
 
         # ---- Reducción de ruido (va antes del ecualizador en el filtro) ----
-        self.noise_card, nl = self._card("Reducción de ruido")
-        h = QLabel("Silencia el micro mientras no hablas (teclado, ventilador, ruido de la "
+        self.noise_card, nl = self._card(tr("Reducción de ruido"))
+        h = QLabel(tr("Silencia el micro mientras no hablas (teclado, ventilador, ruido de la "
                    "calle) y quita los zumbidos graves. Si te corta el principio de las "
-                   "frases, baja la intensidad; si aún se cuela ruido, súbela.")
+                   "frases, baja la intensidad; si aún se cuela ruido, súbela."))
         h.setObjectName("SettingHint"); h.setWordWrap(True); nl.addWidget(h)
-        self.chk_noise = QCheckBox("Reducir el ruido de fondo")
+        self.chk_noise = QCheckBox(tr("Reducir el ruido de fondo"))
         self.chk_noise.toggled.connect(lambda on: self.mic_changed.emit({"noise_enabled": on}))
         nl.addWidget(self.chk_noise)
-        self.noise_level = LabeledSlider("Intensidad", 1, NOISE_MAX, 1, "", live=True)
+        self.noise_level = LabeledSlider(tr("Intensidad"), 1, NOISE_MAX, 1, "", live=True)
         self.noise_level.committed.connect(lambda v: self.mic_changed.emit({"noise_level": v}))
         nl.addWidget(self.noise_level)
-        self.lbl_noise = QLabel("Para reducir el ruido hace falta el paquete swh-plugins, que se "
+        self.lbl_noise = QLabel(tr("Para reducir el ruido hace falta el paquete swh-plugins, que se "
                                 "instala junto con KORVEX. Si no lo tienes: "
-                                "sudo apt install swh-plugins")
+                                "sudo apt install swh-plugins"))
         self.lbl_noise.setObjectName("SettingHint"); self.lbl_noise.setWordWrap(True)
         nl.addWidget(self.lbl_noise)
         l.addWidget(self.noise_card)
 
         # ---- Ecualizador de voz ----
-        self.eq_card, el = self._card("Ecualizador de voz")
+        self.eq_card, el = self._card(tr("Ecualizador de voz"))
         prow = QHBoxLayout(); prow.setSpacing(12)
-        lp = QLabel("Estilo"); lp.setObjectName("SettingHint"); lp.setFixedWidth(70)
+        lp = QLabel(tr("Estilo")); lp.setObjectName("SettingHint"); lp.setFixedWidth(70)
         self.presets = no_wheel(QComboBox()); self.presets.setFixedWidth(220)
-        for name, _eq in self.PRESETS: self.presets.addItem(name)
-        self.presets.addItem("Personalizado")
+        for name, _eq in self.PRESETS: self.presets.addItem(tr(name))
+        self.presets.addItem(tr("Personalizado"))
         self.presets.activated.connect(self._on_preset)
         prow.addWidget(lp); prow.addWidget(self.presets); prow.addStretch()
         el.addLayout(prow)
         self.eq = []
         for name in EqDialog.BAND_NAMES:
-            ls = LabeledSlider(name, -EQ_MAX_DB, EQ_MAX_DB, 1, "dB", live=True, signed=True)
+            ls = LabeledSlider(tr(name), -EQ_MAX_DB, EQ_MAX_DB, 1, "dB", live=True, signed=True)
             ls.committed.connect(lambda _v: self._emit_eq())
             el.addWidget(ls); self.eq.append(ls)
         l.addWidget(self.eq_card)
 
         # ---- Cambio de voz ----
-        self.pitch_card, pl = self._card("Cambio de voz")
-        h = QLabel("Sube o baja el tono de tu voz (en semitonos). En 0 no se aplica nada.")
+        self.pitch_card, pl = self._card(tr("Cambio de voz"))
+        h = QLabel(tr("Sube o baja el tono de tu voz (en semitonos). En 0 no se aplica nada."))
         h.setObjectName("SettingHint"); h.setWordWrap(True); pl.addWidget(h)
-        self.pitch = LabeledSlider("Tono", -12, 12, 1, "st", live=True, signed=True)
+        self.pitch = LabeledSlider(tr("Tono"), -12, 12, 1, "st", live=True, signed=True)
         self.pitch.committed.connect(lambda v: self.mic_changed.emit({"pitch": float(v)}))
         pl.addWidget(self.pitch)
-        self.lbl_pitch = QLabel("Para cambiar el tono instala el paquete rubberband-ladspa "
-                                "(sudo apt install rubberband-ladspa).")
+        self.lbl_pitch = QLabel(tr("Para cambiar el tono instala el paquete rubberband-ladspa "
+                                "(sudo apt install rubberband-ladspa)."))
         self.lbl_pitch.setObjectName("SettingHint"); self.lbl_pitch.setWordWrap(True)
         pl.addWidget(self.lbl_pitch)
         l.addWidget(self.pitch_card)
 
         # ---- Oírse ----
-        self.mon_card, ml = self._card("Oírme")
-        self.chk_monitor = QCheckBox("Oírme por la salida principal")
+        self.mon_card, ml = self._card(tr("Oírme"))
+        self.chk_monitor = QCheckBox(tr("Oírme por la salida principal"))
         self.chk_monitor.toggled.connect(lambda on: self.mic_changed.emit({"monitor": on}))
         ml.addWidget(self.chk_monitor)
-        h = QLabel("Para comprobar cómo suenas. Con altavoces puede acoplarse (pitido): "
-                   "mejor con auriculares.")
+        h = QLabel(tr("Para comprobar cómo suenas. Con altavoces puede acoplarse (pitido): "
+                   "mejor con auriculares."))
         h.setObjectName("SettingHint"); h.setWordWrap(True); ml.addWidget(h)
         l.addWidget(self.mon_card)
 
@@ -158,19 +159,20 @@ class MicPage(QWidget):
         for w in (self.box, self.noise_card, self.eq_card, self.pitch_card, self.mon_card):
             w.setVisible(enabled and state.fx_supported)
         if not state.fx_supported:
-            self.lbl_status.setText("Necesita PipeWire (con pw-cli) para procesar el micro.")
+            self.lbl_status.setText(tr("Necesita PipeWire (con pw-cli) para procesar el micro."))
         elif enabled and not state.sources:
-            self.lbl_status.setText("⚠️  No hay ningún micrófono conectado.")
+            self.lbl_status.setText(tr("⚠️  No hay ningún micrófono conectado."))
         elif enabled and not m.get("active"):
-            self.lbl_status.setText("Preparando KORVEX Mic…")
+            self.lbl_status.setText(tr("Preparando KORVEX Mic…"))
         elif enabled:
-            self.lbl_status.setText("✓  «KORVEX Mic» está listo: elígelo como micrófono en tus apps.")
+            self.lbl_status.setText(tr("✓  «KORVEX Mic» está listo: elígelo como micrófono en tus apps."))
         else:
             self.lbl_status.setText("")
         if not enabled: return
         items = [(d["description"], d["name"]) for d in state.sources]
         if m.get("source") and m["source"] not in [n for _d, n in items]:
-            items.append((f"{m.get('desc') or m['source']} (no conectado)", m["source"]))
+            items.append((tr("{name} (no conectado)", name=m.get("desc") or m["source"]),
+                          m["source"]))
         if not self.combo.view().isVisible():
             cur = [(self.combo.itemText(i), self.combo.itemData(i)) for i in range(self.combo.count())]
             self.combo.blockSignals(True)

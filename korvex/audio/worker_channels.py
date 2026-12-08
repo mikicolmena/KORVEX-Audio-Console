@@ -9,6 +9,7 @@ from PyQt6.QtCore import pyqtSlot
 from korvex.actions import STEP
 from korvex.audio.filters import clean_eq
 from korvex.audio.util import generate_sink_name, is_index_error, sanitize_channel_name
+from korvex.i18n import tr
 from korvex.log import log
 
 
@@ -220,23 +221,23 @@ class ChannelsMixin:
     def add_channel(self, visible_name):
         visible_name = sanitize_channel_name(visible_name)
         if not visible_name:
-            self.operation_finished.emit(False, "Nombre vacío"); return
+            self.operation_finished.emit(False, tr("Nombre vacío")); return
         if not self._check_lock(): return
         try:
             raw = self._get_current_channels_raw()
             if any(i["description"] == visible_name for i in raw.values()):
-                raise ValueError("Ya existe un canal con ese nombre")
+                raise ValueError(tr("Ya existe un canal con ese nombre"))
             sn = generate_sink_name(visible_name)
             if self._sink_exists(sn):
                 b, i = sn, 2
                 while self._sink_exists(f"{b}_{i}"): i += 1
                 sn = f"{b}_{i}"
             mid = self._create_null_sink(sn, visible_name)
-            if mid is None: raise RuntimeError("No se pudo crear sink")
+            if mid is None: raise RuntimeError(tr("No se pudo crear el canal"))
             if not self._sync_channel_links(only=sn):
                 for k in (f"lb:{sn}->master", f"lb:{sn}->master2", f"sink:{sn}"):
                     self._unload_module(k)
-                raise RuntimeError("No se pudo crear loopback")
+                raise RuntimeError(tr("No se pudo conectar el canal a la mezcla"))
             self.config.setdefault("channels", []).append(
                 {"name": visible_name, "sink_name": sn})
             self._channel_volumes[sn] = 100
@@ -244,7 +245,7 @@ class ChannelsMixin:
             self._save_config()
             self._apply_channel_sink_state(sn)
             self._start_peak_reader(sn)
-            self.operation_finished.emit(True, "Canal creado")
+            self.operation_finished.emit(True, tr("Canal creado"))
         except Exception as e:
             log("ERROR", f"add_channel: {e}")
             self.operation_finished.emit(False, str(e))
@@ -256,9 +257,9 @@ class ChannelsMixin:
         try:
             raw = self._get_current_channels_raw()
             info = raw.get(sink_name)
-            if not info: raise ValueError("Canal no encontrado")
+            if not info: raise ValueError(tr("Canal no encontrado"))
             if info["description"] == self.SYSTEM_CHANNEL_VISIBLE_NAME:
-                raise ValueError("No se puede borrar System")
+                raise ValueError(tr("No se puede borrar System"))
             sys_sink_name = f"{self.CHANNEL_PREFIX}system"
             sys_idx = self._get_sink_index(sys_sink_name)
             if sys_idx is not None:
@@ -297,7 +298,7 @@ class ChannelsMixin:
             self._channel_volumes.pop(sink_name, None)
             self._channel_mutes.pop(sink_name, None)
             self._save_config()
-            self.operation_finished.emit(True, "Canal borrado")
+            self.operation_finished.emit(True, tr("Canal borrado"))
         except Exception as e:
             log("ERROR", f"remove_channel: {e}")
             self.operation_finished.emit(False, str(e))
@@ -307,18 +308,18 @@ class ChannelsMixin:
     def rename_channel(self, old_sink_name, new_visible_name):
         new_visible_name = sanitize_channel_name(new_visible_name)
         if not new_visible_name:
-            self.operation_finished.emit(False, "Nombre vacío"); return
+            self.operation_finished.emit(False, tr("Nombre vacío")); return
         if not self._check_lock(): return
         try:
             raw = self._get_current_channels_raw()
             info = raw.get(old_sink_name)
-            if not info: raise ValueError("Canal no encontrado")
+            if not info: raise ValueError(tr("Canal no encontrado"))
             if info["description"] == self.SYSTEM_CHANNEL_VISIBLE_NAME:
-                raise ValueError("No se puede renombrar System")
+                raise ValueError(tr("No se puede renombrar System"))
             if info["description"] == new_visible_name:
-                self.operation_finished.emit(True, "Sin cambios"); return
+                self.operation_finished.emit(True, tr("Sin cambios")); return
             if any(i["description"] == new_visible_name for i in raw.values()):
-                raise ValueError("Ya existe un canal con ese nombre")
+                raise ValueError(tr("Ya existe un canal con ese nombre"))
             self._recreate_channel_sink(old_sink_name, info["description"], new_visible_name)
             for c in self.config.get("channels", []):
                 if c.get("sink_name") == old_sink_name: c["name"] = new_visible_name
@@ -329,7 +330,7 @@ class ChannelsMixin:
             if isinstance(auto, dict) and auto.get("channel") == info["description"]:
                 auto["channel"] = new_visible_name
             self._save_config()
-            self.operation_finished.emit(True, "Renombrado")
+            self.operation_finished.emit(True, tr("Renombrado"))
         except Exception as e:
             log("ERROR", f"rename_channel: {e}")
             self.operation_finished.emit(False, str(e))
@@ -373,4 +374,4 @@ class ChannelsMixin:
             self._move_stream(si_idx, sink_name)
         self._start_peak_reader(sink_name)
         if not ok:
-            raise RuntimeError("No se pudo recrear el canal con el nuevo nombre")
+            raise RuntimeError(tr("No se pudo recrear el canal con el nuevo nombre"))

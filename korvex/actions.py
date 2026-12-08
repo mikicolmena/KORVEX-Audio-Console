@@ -14,15 +14,20 @@ Formato (el canal es su nombre visible o su sink):
 from dataclasses import dataclass
 from typing import Optional
 
+from korvex.i18n import N_
+
 STEP = 5     # % que suben/bajan up y down
 
+# Ayuda que se ve en Ajustes (se traduce al mostrarla: tr(desc, step=STEP), y
+# en los ejemplos la palabra «Canal» por CHANNEL_WORD traducida)
+CHANNEL_WORD = N_("Canal")
 HELP_LINES = (
-    ("show", "mostrar u ocultar la ventana"),
-    ("mute:Canal", "mutear / desmutear un canal"),
-    ("mute:*", "mutear / desmutear todos"),
-    ("up:Canal / down:Canal", f"subir / bajar un {STEP} %"),
-    ("set:Canal:50", "volumen exacto"),
-    ("mic:mute", "mutear / desmutear el micrófono"),
+    ("show", N_("mostrar u ocultar la ventana")),
+    ("mute:Canal", N_("mutear / desmutear un canal")),
+    ("mute:*", N_("mutear / desmutear todos")),
+    ("up:Canal / down:Canal", N_("subir / bajar un {step} %")),
+    ("set:Canal:50", N_("volumen exacto")),
+    ("mic:mute", N_("mutear / desmutear el micrófono")),
 )
 
 

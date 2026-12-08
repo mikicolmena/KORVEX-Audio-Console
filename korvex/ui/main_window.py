@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 )
 
 from korvex.actions import parse_action
+from korvex.i18n import tr
 
 from korvex.audio.worker import AudioWorker
 from korvex.log import log
@@ -51,8 +52,8 @@ class MainWindow(QMainWindow):
         ml = QHBoxLayout(central); ml.setContentsMargins(0, 0, 0, 0); ml.setSpacing(0)
         self.sidebar = QListWidget(); self.sidebar.setObjectName("SideBar")
         # (el ancho lo fija el contenedor SideBarWrap)
-        for label in ("🎚️  Mezclador", "🎛️  Aplicaciones", "🎙️  Micrófono",
-                      "🎧  Salida Maestra", "⚙️  Ajustes"):
+        for label in (tr("🎚️  Mezclador"), tr("🎛️  Aplicaciones"), tr("🎙️  Micrófono"),
+                      tr("🎧  Salida Maestra"), tr("⚙️  Ajustes")):
             self.sidebar.addItem(QListWidgetItem(label))
         self.sidebar.setCurrentRow(0)
         # Barra lateral + aviso de actualización (abajo, solo si hay versión nueva)
@@ -101,6 +102,7 @@ class MainWindow(QMainWindow):
         self.settings_page.ducking_changed.connect(self.worker.set_ducking)
         self.settings_page.auto_assign_changed.connect(self.worker.set_auto_assign)
         self.settings_page.import_requested.connect(self.import_config)
+        self.settings_page.restart_requested.connect(self.restart_app)
         self.mic_page = MicPage()
         self.mic_page.mic_changed.connect(self.worker.set_mic)
         self.stack.addWidget(self.channels_page)
@@ -191,15 +193,15 @@ class MainWindow(QMainWindow):
         chans = {sn: ci.name for sn, ci in state.channels.items()}
         if chans == self._shortcut_channels: return
         self._shortcut_channels = chans
-        actions = {"show": "Mostrar u ocultar KORVEX",
-                   "mute:*": "Mutear / desmutear todos los canales",
-                   "mic:mute": "Micrófono: mutear / desmutear"}
+        actions = {"show": tr("Mostrar u ocultar KORVEX"),
+                   "mute:*": tr("Mutear / desmutear todos los canales"),
+                   "mic:mute": tr("Micrófono: mutear / desmutear")}
         for sn in state.channel_order:
             name = chans.get(sn)
             if not name: continue
-            actions[f"mute:{sn}"] = f"{name}: mutear / desmutear"
-            actions[f"up:{sn}"] = f"{name}: subir volumen"
-            actions[f"down:{sn}"] = f"{name}: bajar volumen"
+            actions[f"mute:{sn}"] = tr("{name}: mutear / desmutear", name=name)
+            actions[f"up:{sn}"] = tr("{name}: subir volumen", name=name)
+            actions[f"down:{sn}"] = tr("{name}: bajar volumen", name=name)
         self.shortcuts.sync(actions)   # si falla queda en el log; se reintenta al cambiar los canales
 
     # ---------------- Actualizaciones ----------------
@@ -215,7 +217,7 @@ class MainWindow(QMainWindow):
         self.settings_page.show_update_result(info)
         if info.get("version"):
             log("UPDATE", f"Versión nueva disponible: {info['version']}")
-            self.btn_update.setText(f"⬆  Actualizar a {info['version']}")
+            self.btn_update.setText(tr("⬆  Actualizar a {version}", version=info["version"]))
             self.btn_update.show()
         elif not info.get("error"):
             self.btn_update.hide()
@@ -293,11 +295,11 @@ class MainWindow(QMainWindow):
 
     def _on_fatal_error(self, msg):
         log("SIGNAL", msg)
-        QMessageBox.critical(self, "Error de audio",
-            f"{msg}\n\nCierra y vuelve a abrir KORVEX Audio Console.")
+        QMessageBox.critical(self, tr("Error de audio"),
+            msg + "\n\n" + tr("Cierra y vuelve a abrir KORVEX Audio Console."))
 
     def _on_op_finished(self, success, msg):
-        if not success: QMessageBox.warning(self, "Error", msg)
+        if not success: QMessageBox.warning(self, tr("Error"), msg)
 
     def closeEvent(self, event):
         if not self._quitting and self.tray_active() and load_ui_prefs()["tray_on_close"]:
@@ -305,8 +307,8 @@ class MainWindow(QMainWindow):
             event.ignore(); self.hide()
             if not self._tray_hint_shown:
                 self._tray_hint_shown = True
-                self.tray.show_message(APP_NAME, "Sigue funcionando en la bandeja del sistema. "
-                                       "Para cerrarlo del todo: clic derecho → Salir.")
+                self.tray.show_message(APP_NAME, tr("Sigue funcionando en la bandeja del sistema. "
+                                                    "Para cerrarlo del todo: clic derecho → Salir."))
             return
         self.hide()
         self.tray.set_enabled(False)

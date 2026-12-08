@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from korvex.i18n import N_, tr
 from korvex.ui.style import PANEL_BG, TEXT_MUTED
 from korvex.ui.widgets import LabeledSlider, no_wheel
 
@@ -18,8 +19,8 @@ class OutputPage(QWidget):
     second_volume_requested = pyqtSignal(int)
     delay_requested = pyqtSignal(str, int)          # ("main"|"second", ms)
     route_requested = pyqtSignal(str, str)          # (sink del canal, ruta)
-    ROUTE_LABELS = (("both", "Las dos salidas"), ("main", "Solo la principal"),
-                    ("second", "Solo la segunda"))
+    ROUTE_LABELS = (("both", N_("Las dos salidas")), ("main", N_("Solo la principal")),
+                    ("second", N_("Solo la segunda")))
 
     def __init__(self, worker):
         super().__init__()
@@ -33,8 +34,8 @@ class OutputPage(QWidget):
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
-        t = QLabel("Salida Maestra (Hardware)"); t.setObjectName("PageTitle"); l.addWidget(t)
-        s = QLabel("Selecciona el dispositivo físico. Solo hay que configurarlo una vez.")
+        t = QLabel(tr("Salida Maestra (Hardware)")); t.setObjectName("PageTitle"); l.addWidget(t)
+        s = QLabel(tr("Selecciona el dispositivo físico. Solo hay que configurarlo una vez."))
         s.setObjectName("SubTitle"); s.setWordWrap(True); l.addWidget(s)
 
         # ---- Salida principal ----
@@ -49,18 +50,18 @@ class OutputPage(QWidget):
         self.lbl_fallback.setObjectName("DangerWarn"); self.lbl_fallback.setWordWrap(True)
         self.lbl_fallback.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_fallback.hide(); l.addWidget(self.lbl_fallback)
-        self.main_delay = LabeledSlider("Retardo", 0, 500, 10, "ms")
+        self.main_delay = LabeledSlider(tr("Retardo"), 0, 500, 10, "ms")
         self.main_delay.committed.connect(lambda ms: self.delay_requested.emit("main", ms))
         l.addWidget(self.main_delay)
 
         # ---- Segunda salida ----
         card = QFrame(); card.setObjectName("ChannelStrip")
         cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(10)
-        lbl = QLabel("Segunda salida"); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
-        hint = QLabel("Saca el sonido por dos dispositivos a la vez (p. ej. dos auriculares, o "
-                      "auriculares y altavoces). Abajo eliges qué canales van a cada uno.")
+        lbl = QLabel(tr("Segunda salida")); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
+        hint = QLabel(tr("Saca el sonido por dos dispositivos a la vez (p. ej. dos auriculares, o "
+                      "auriculares y altavoces). Abajo eliges qué canales van a cada uno."))
         hint.setObjectName("SettingHint"); hint.setWordWrap(True); cl.addWidget(hint)
-        self.chk_second = QCheckBox("Activar la segunda salida")
+        self.chk_second = QCheckBox(tr("Activar la segunda salida"))
         self.chk_second.toggled.connect(self._on_second_toggled)
         cl.addWidget(self.chk_second)
         self.second_box = QWidget(); self.second_box.setStyleSheet("background: transparent;")
@@ -68,15 +69,15 @@ class OutputPage(QWidget):
         self.combo2 = no_wheel(QComboBox()); self.combo2.setFixedHeight(40)
         self.combo2.activated.connect(self._on_second_device)
         sb.addWidget(self.combo2)
-        self.second_volume = LabeledSlider("Volumen", 0, 100, 1, "%")
+        self.second_volume = LabeledSlider(tr("Volumen"), 0, 100, 1, "%")
         self.second_volume.committed.connect(self.second_volume_requested)
         sb.addWidget(self.second_volume)
-        self.second_delay = LabeledSlider("Retardo", 0, 500, 10, "ms")
+        self.second_delay = LabeledSlider(tr("Retardo"), 0, 500, 10, "ms")
         self.second_delay.committed.connect(lambda ms: self.delay_requested.emit("second", ms))
         sb.addWidget(self.second_delay)
         self.lbl_delay_hint = QLabel(
-            "Si una salida suena por detrás de la otra (los Bluetooth suelen ir unos 200 ms "
-            "tarde), dale retardo a la que va adelantada hasta que suenen a la vez.")
+            tr("Si una salida suena por detrás de la otra (los Bluetooth suelen ir unos 200 ms "
+            "tarde), dale retardo a la que va adelantada hasta que suenen a la vez."))
         self.lbl_delay_hint.setObjectName("SettingHint"); self.lbl_delay_hint.setWordWrap(True)
         sb.addWidget(self.lbl_delay_hint)
         self.lbl_second_warn = QLabel(); self.lbl_second_warn.setObjectName("DangerWarn")
@@ -88,10 +89,10 @@ class OutputPage(QWidget):
         # ---- Salida por canal ----
         self.routes_card = QFrame(); self.routes_card.setObjectName("ChannelStrip")
         rl = QVBoxLayout(self.routes_card); rl.setContentsMargins(24, 20, 24, 20); rl.setSpacing(10)
-        lbl = QLabel("Salida por canal"); lbl.setObjectName("SettingLabel"); rl.addWidget(lbl)
-        h = QLabel("Por ejemplo: la música solo por los altavoces y el juego y Discord por "
+        lbl = QLabel(tr("Salida por canal")); lbl.setObjectName("SettingLabel"); rl.addWidget(lbl)
+        h = QLabel(tr("Por ejemplo: la música solo por los altavoces y el juego y Discord por "
                    "los auriculares. «KORVEX Master Mix» (lo que captura OBS) lleva lo que "
-                   "va a la salida principal.")
+                   "va a la salida principal."))
         h.setObjectName("SettingHint"); h.setWordWrap(True); rl.addWidget(h)
         self.routes_layout = QVBoxLayout(); self.routes_layout.setSpacing(8)
         rl.addLayout(self.routes_layout)
@@ -99,7 +100,7 @@ class OutputPage(QWidget):
 
         info = QFrame(); info.setObjectName("ChannelStrip")
         il = QVBoxLayout(info); il.setContentsMargins(24, 20, 24, 20)
-        lab = QLabel("ℹ️  Asigna cada app a un canal desde la pestaña Aplicaciones.")
+        lab = QLabel(tr("ℹ️  Asigna cada app a un canal desde la pestaña Aplicaciones."))
         lab.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10pt; line-height: 1.4;")
         lab.setWordWrap(True); il.addWidget(lab)
         l.addWidget(info)
@@ -140,12 +141,13 @@ class OutputPage(QWidget):
             name = state.preferred_output_desc or (
                 "Bluetooth" if pref.startswith("bluez_") else pref)
             self.lbl_fallback.setText(
-                f"⚠️  Tu salida guardada ({name}) no está conectada. Mientras tanto suena por "
-                f"«{self.combo.currentText()}»; volverá sola al conectarla. "
-                f"Si prefieres quedarte con esta, elígela en la lista.")
+                tr("⚠️  Tu salida guardada ({name}) no está conectada. Mientras tanto suena por "
+                   "«{current}»; volverá sola al conectarla. "
+                   "Si prefieres quedarte con esta, elígela en la lista.",
+                   name=name, current=self.combo.currentText()))
             self.lbl_fallback.show()
         elif not state.current_output_sink:
-            self.lbl_fallback.setText("⚠️  No hay ningún dispositivo de salida conectado.")
+            self.lbl_fallback.setText(tr("⚠️  No hay ningún dispositivo de salida conectado."))
             self.lbl_fallback.show()
         else:
             self.lbl_fallback.hide()
@@ -163,7 +165,7 @@ class OutputPage(QWidget):
         items2 = [(d, n) for d, n in items if n != main]
         sink2 = sc.get("sink", "")
         if sink2 and sink2 not in [n for _, n in items2]:
-            items2.append((f"{sc.get('desc') or sink2} (no conectada)", sink2))
+            items2.append((tr("{name} (no conectada)", name=sc.get("desc") or sink2), sink2))
         if not self.combo2.view().isVisible():
             self.combo2.blockSignals(True)
             self._fill(self.combo2, items2)
@@ -173,13 +175,13 @@ class OutputPage(QWidget):
         self.second_volume.set_value(sc.get("volume", 100))
         self.second_delay.set_value(sc.get("delay_ms", 0))
         if not sink2:
-            self.lbl_second_warn.setText("Elige el dispositivo de la segunda salida.")
+            self.lbl_second_warn.setText(tr("Elige el dispositivo de la segunda salida."))
             self.lbl_second_warn.show()
         elif not sc.get("active"):
             self.lbl_second_warn.setText(
-                "⚠️  La segunda salida no está conectada"
-                + (" (o es la misma que la principal)." if sink2 == state.current_output_sink else ".")
-                + " Sonará en cuanto lo esté.")
+                tr("⚠️  La segunda salida no está conectada (o es la misma que la principal). "
+                   "Sonará en cuanto lo esté.") if sink2 == state.current_output_sink else
+                tr("⚠️  La segunda salida no está conectada. Sonará en cuanto lo esté."))
             self.lbl_second_warn.show()
         else:
             self.lbl_second_warn.hide()
@@ -199,7 +201,7 @@ class OutputPage(QWidget):
                 name = QLabel(); name.setTextFormat(Qt.TextFormat.PlainText)
                 name.setFixedWidth(160); name.setObjectName("RouteName")
                 combo = no_wheel(QComboBox()); combo.setFixedWidth(240)
-                for key, text in self.ROUTE_LABELS: combo.addItem(text, key)
+                for key, text in self.ROUTE_LABELS: combo.addItem(tr(text), key)
                 combo.setProperty("sink", sn)
                 combo.activated.connect(self._on_route)
                 hl.addWidget(name); hl.addWidget(combo); hl.addStretch()

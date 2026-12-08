@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
+from korvex.i18n import tr
 from korvex.log import log_once
 from korvex.ui.style import ACCENT, TEXT_MAIN
 from korvex.ui.widgets import PeakMeter
@@ -18,15 +19,15 @@ def feedback_text(info: dict) -> tuple:
     kind = info.get("kind")
     if kind == "mic":
         muted = bool(info.get("mute"))
-        return ("Micrófono silenciado" if muted else "Micrófono activo", None,
+        return (tr("Micrófono silenciado") if muted else tr("Micrófono activo"), None,
                 "microphone-sensitivity-muted" if muted else "audio-input-microphone")
     if kind == "all":
         muted = bool(info.get("mute"))
-        return ("Todo silenciado" if muted else "Sonido activado", None,
+        return (tr("Todo silenciado") if muted else tr("Sonido activado"), None,
                 "audio-volume-muted" if muted else "audio-volume-high")
     name = str(info.get("name") or "")
     if info.get("mute"):
-        return (f"{name}: silenciado", None, "audio-volume-muted")
+        return (tr("{name}: silenciado", name=name), None, "audio-volume-muted")
     vol = int(info.get("volume") or 0)
     icon = "audio-volume-low" if vol < 34 else "audio-volume-medium" if vol < 67 else "audio-volume-high"
     return (name, vol, icon)

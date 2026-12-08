@@ -9,6 +9,7 @@ from PyQt6.QtCore import pyqtSlot
 from korvex.audio.filters import FilterProcess, clean_eq, eq_is_flat
 from korvex.audio.loopback import LoopbackProcess
 from korvex.audio.util import is_index_error
+from korvex.i18n import tr
 from korvex.log import log, log_once
 
 
@@ -261,7 +262,7 @@ class RoutingMixin:
         if not self._check_lock(): return
         try:
             if sink_name and sink_name.startswith(self.OUR_PREFIX):
-                raise ValueError("No se puede usar un canal virtual como salida")
+                raise ValueError(tr("No se puede usar un canal virtual como salida"))
             so = self._get_sink_by_name(sink_name) if sink_name else None
             sc = self.config.setdefault("second_output", {})
             sc["enabled"] = bool(enabled)
@@ -327,16 +328,16 @@ class RoutingMixin:
         if not self._check_lock(): return
         try:
             if sink_name.startswith(self.OUR_PREFIX):
-                raise ValueError("No se puede enrutar a canal virtual")
+                raise ValueError(tr("No se puede enrutar a canal virtual"))
             if not self._sink_exists(sink_name):
-                raise ValueError("Sink no existe")
+                raise ValueError(tr("Ese dispositivo no existe"))
             so = self._get_sink_by_name(sink_name)
             self.config["output_sink"] = sink_name
             self.config["output_sink_desc"] = so.description if so else sink_name
             self._save_config()
             if self._active_output != sink_name:
                 self._update_output_routing()
-            self.operation_finished.emit(True, "Salida actualizada")
+            self.operation_finished.emit(True, tr("Salida actualizada"))
         except Exception as e:
             log("ERROR", f"set_output_sink: {e}")
             self.operation_finished.emit(False, str(e))

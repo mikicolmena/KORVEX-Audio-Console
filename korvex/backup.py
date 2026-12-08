@@ -9,6 +9,7 @@ import os
 import shutil
 import time
 
+from korvex.i18n import tr
 from korvex.meta import APP_NAME, APP_VERSION
 from korvex.prefs import UI_DEFAULTS, _ui_prefs_path
 
@@ -51,23 +52,23 @@ def read_backup(path: str) -> dict:
     para el usuario si no es válido."""
     try:
         if os.path.getsize(path) > MAX_SIZE:
-            raise ValueError("El archivo es demasiado grande para ser una copia de KORVEX.")
+            raise ValueError(tr("El archivo es demasiado grande para ser una copia de KORVEX."))
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except OSError as e:
-        raise ValueError(f"No se pudo leer el archivo: {e.strerror or e}")
+        raise ValueError(tr("No se pudo leer el archivo: {error}", error=e.strerror or e))
     except ValueError as e:
         if isinstance(e, json.JSONDecodeError):
-            raise ValueError("El archivo no es una copia de KORVEX (no es JSON válido).")
+            raise ValueError(tr("El archivo no es una copia de KORVEX (no es JSON válido)."))
         raise
     if not isinstance(data, dict) or data.get("format") != FORMAT:
-        raise ValueError("El archivo no es una copia de seguridad de KORVEX.")
+        raise ValueError(tr("El archivo no es una copia de seguridad de KORVEX."))
     if int(data.get("format_version") or 0) > FORMAT_VERSION:
-        raise ValueError("La copia es de una versión más nueva de KORVEX. Actualiza primero.")
+        raise ValueError(tr("La copia es de una versión más nueva de KORVEX. Actualiza primero."))
     if not isinstance(data.get("config"), dict) or not isinstance(data.get("ui"), dict):
-        raise ValueError("La copia está incompleta o dañada.")
+        raise ValueError(tr("La copia está incompleta o dañada."))
     if not isinstance(data["config"].get("channels", []), list):
-        raise ValueError("La copia está dañada (lista de canales).")
+        raise ValueError(tr("La copia está dañada (lista de canales)."))
     return data
 
 
@@ -76,9 +77,10 @@ def describe(data: dict) -> str:
     chans = [c.get("name") for c in data["config"].get("channels", [])
              if isinstance(c, dict) and c.get("name")]
     n_apps = len(data["config"].get("assignments") or {})
-    return (f"Copia del {data.get('created', '?')} (KORVEX {data.get('app_version', '?')}).\n"
-            f"Canales: {', '.join(chans) or 'ninguno'}.\n"
-            f"Apps con canal asignado: {n_apps}.")
+    return tr("Copia del {date} (KORVEX {version}).\nCanales: {channels}.\n"
+              "Apps con canal asignado: {apps}.",
+              date=data.get("created", "?"), version=data.get("app_version", "?"),
+              channels=", ".join(chans) or tr("ninguno"), apps=n_apps)
 
 
 def apply_backup(data: dict) -> None:
