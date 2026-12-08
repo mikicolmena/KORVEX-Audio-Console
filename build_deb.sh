@@ -3,10 +3,13 @@
 set -e
 
 PKG_NAME="korvex-audio-console"
-# La versión se define una sola vez, en el código (APP_VERSION)
-PKG_VERSION="$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' korvexaudioconsole.py)"
+# Siempre desde la raíz del repositorio, se llame desde donde se llame
+cd "$(dirname "$(readlink -f "$0")")"
+
+# La versión se define una sola vez, en el código (APP_VERSION de korvex/meta.py)
+PKG_VERSION="$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' korvex/meta.py)"
 if [ -z "${PKG_VERSION}" ]; then
-    echo "❌ No se encontró APP_VERSION en korvexaudioconsole.py"
+    echo "❌ No se encontró APP_VERSION en korvex/meta.py"
     exit 1
 fi
 PKG_ARCH="all"
@@ -18,24 +21,28 @@ echo "🔨 Construyendo ${PKG_NAME} ${PKG_VERSION}..."
 # =============================================================================
 # Comprobaciones previas
 # =============================================================================
-if [ ! -f korvexaudioconsole.py ]; then
-    echo "❌ Falta korvexaudioconsole.py"
+if [ ! -f korvexaudioconsole.py ] || [ ! -d korvex ]; then
+    echo "❌ Falta korvexaudioconsole.py o la carpeta korvex/"
     exit 1
 fi
 
-# No empaquetar código que ni siquiera compila
-if ! python3 -c "import ast,sys; ast.parse(open('korvexaudioconsole.py', encoding='utf-8').read())"; then
-    echo "❌ korvexaudioconsole.py tiene errores de sintaxis"
+# No empaquetar código que ni siquiera compila (sin dejar __pycache__)
+if ! python3 - <<'PYEOF'
+import ast, pathlib, sys
+bad = 0
+for f in [pathlib.Path("korvexaudioconsole.py"), *pathlib.Path("korvex").rglob("*.py")]:
+    try: ast.parse(f.read_text(encoding="utf-8"), str(f))
+    except SyntaxError as e: print(f"   {e}"); bad += 1
+sys.exit(1 if bad else 0)
+PYEOF
+then
+    echo "❌ Hay errores de sintaxis"
     exit 1
 fi
 
-for f in KorvexLogo-256.png KorvexLogo-128.png; do
+for f in assets/KorvexLogo-256.png assets/KorvexLogo-128.png korvex/resources/logo.png; do
     if [ ! -f "$f" ]; then
-        echo "⚠️  Falta $f"
-        echo "    Genera primero los iconos reducidos:"
-        echo "      sudo apt install imagemagick"
-        echo "      convert KorvexLogo.png -resize 256x256 KorvexLogo-256.png"
-        echo "      convert KorvexLogo.png -resize 128x128 KorvexLogo-128.png"
+        echo "❌ Falta $f"
         exit 1
     fi
 done
@@ -58,7 +65,9 @@ mkdir -p "${ROOT}/usr/share/doc/${PKG_NAME}"
 # Código Python
 # =============================================================================
 cp korvexaudioconsole.py "${ROOT}/usr/lib/${PKG_NAME}/korvexaudioconsole.py"
-chmod 644 "${ROOT}/usr/lib/${PKG_NAME}/korvexaudioconsole.py"
+# El paquete korvex/ entero, sin cachés de Python
+tar -C . --exclude='__pycache__' --exclude='*.pyc' -cf - korvex | tar -C "${ROOT}/usr/lib/${PKG_NAME}" -xf -
+find "${ROOT}/usr/lib/${PKG_NAME}" -type f -exec chmod 644 {} +
 
 # =============================================================================
 # Launcher
@@ -91,8 +100,8 @@ chmod 644 "${ROOT}/usr/share/applications/${PKG_NAME}.desktop"
 # =============================================================================
 # Iconos
 # =============================================================================
-cp KorvexLogo-256.png "${ROOT}/usr/share/icons/hicolor/256x256/apps/${PKG_NAME}.png"
-cp KorvexLogo-128.png "${ROOT}/usr/share/icons/hicolor/128x128/apps/${PKG_NAME}.png"
+cp assets/KorvexLogo-256.png "${ROOT}/usr/share/icons/hicolor/256x256/apps/${PKG_NAME}.png"
+cp assets/KorvexLogo-128.png "${ROOT}/usr/share/icons/hicolor/128x128/apps/${PKG_NAME}.png"
 
 # =============================================================================
 # Copyright
@@ -185,6 +194,8 @@ chmod 755 "${ROOT}/DEBIAN/postinst"
 cat > "${ROOT}/DEBIAN/prerm" <<'EOF'
 #!/bin/bash
 set -e
+# Cachés de Python que se hayan podido crear (si alguna vez se ejecutó como root)
+find /usr/lib/korvex-audio-console -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 exit 0
 EOF
 chmod 755 "${ROOT}/DEBIAN/prerm"

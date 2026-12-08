@@ -1,0 +1,141 @@
+# Arquitectura de KORVEX Audio Console
+
+Guía rápida para entender el código y ampliarlo sin romper nada.
+
+## Visión general
+
+```
+korvexaudioconsole.py        lanzador (mantiene la ruta de siempre)
+korvex/
+├── app.py                   main(): instancia única, señales, pantalla de carga
+├── meta.py                  nombre, VERSIÓN (única fuente) y licencia
+├── log.py                   registro en consola y en ~/.local/state/korvex-audio-console/
+├── prefs.py                 preferencias de la interfaz (ui.json)
+├── autostart.py             arranque con el sistema
+├── shortcuts.py             atajos globales (KDE, kglobalaccel)
+├── updater.py               actualizaciones desde GitHub Releases
+├── audio/                   MOTOR DE AUDIO (hilo propio)
+│   ├── worker.py            AudioWorker: arranque, parada, sondeo, reconexión
+│   ├── worker_*.py          una parte del motor por archivo (mixins, ver abajo)
+│   ├── models.py            AppState / ChannelInfo / ProcessInfo (motor -> interfaz)
+│   ├── filters.py           filtros de PipeWire (ecualizador, cambio de tono)
+│   ├── loopback.py          enlaces con retardo (pw-loopback)
+│   ├── peaks.py             vúmetros (parec)
+│   ├── tools.py             herramientas disponibles (pactl, parec…)
+│   └── util.py              nombres de sinks y utilidades de módulos
+├── apps/                    QUÉ APP HAY DETRÁS DE CADA FLUJO
+│   ├── resolver.py          AppResolver: Steam, Proton, Wine, Python, Java…
+│   ├── launchers.py         bibliotecas de Epic, Heroic, GOG, Lutris
+│   ├── identity.py          AppIdentity y utilidades de nombres
+│   └── icons.py             iconos a partir de los .desktop instalados
+├── ui/                      INTERFAZ (hilo principal)
+│   ├── main_window.py       ventana: barra lateral, páginas, bandeja
+│   ├── pages/               una página por entrada de la barra lateral
+│   ├── dialogs.py           ecualizador, borrar/añadir canal, actualización
+│   ├── widgets.py           controles reutilizables (vúmetro, deslizadores…)
+│   ├── splash.py            pantalla de carga
+│   ├── branding.py          logo e icono
+│   └── style.py             colores y hoja de estilo
+└── resources/               logo.png (512 px) que usa la app
+```
+
+Regla de dependencias: `ui` puede importar de `audio` y `apps`; `audio` y
+`apps` **nunca** importan de `ui`. `log` y `meta` no importan nada del proyecto.
+
+## Hilos y flujo de datos
+
+Hay dos hilos:
+
+1. **Interfaz** (hilo principal de Qt): ventanas, páginas y diálogos.
+2. **Audio**: `AudioWorker` vive en un `QThread`. Todo lo que habla con
+   PipeWire/PulseAudio ocurre aquí, para que la interfaz nunca se congele.
+
+```
+         señales Qt (en cola)                    cada 250 ms
+ interfaz ───────────────────────► AudioWorker ───────────────► AppState
+ (p. ej. set_volume(sink, 80))     (hilo de audio)   state_updated   │
+     ▲                                                               │
+     └────────────── on_state_updated(state) en cada página ◄────────┘
+```
+
+- La interfaz **pide** cambios llamando a slots del worker a través de señales
+  (`strip.volume_changed.connect(worker.set_volume)`). Al estar el worker en
+  otro hilo, Qt los ejecuta en el hilo de audio.
+- El worker **informa** con `state_updated(AppState)` cada 250 ms y con
+  `peaks_updated(dict)` para los vúmetros. Cada página tiene
+  `on_state_updated(state)` y solo repinta lo que cambia.
+- La interfaz no guarda estado propio del audio: lo que se ve sale siempre del
+  último `AppState`.
+
+## El motor por partes (mixins)
+
+`AudioWorker` es una sola clase, pero su código está repartido por temas.
+Cada `worker_*.py` define un mixin y todos comparten estado a través de `self`:
+
+| Archivo | Se ocupa de |
+|---|---|
+| `worker.py` | arranque/parada, sondeo, reconexión, `_collect_state` |
+| `worker_graph.py` | módulos de Pulse, sinks de KORVEX, limpieza de restos |
+| `worker_routing.py` | salida principal, segunda salida, retardos, ruta por canal |
+| `worker_channels.py` | volumen, mute, orden, tope, EQ, crear/borrar/renombrar canales |
+| `worker_apps.py` | volumen y mute por app, asignación de apps a canales |
+| `worker_ducking.py` | ducking |
+| `worker_mic.py` | KORVEX Mic |
+| `worker_meters.py` | qué vúmetros se leen según lo que se ve |
+| `worker_config.py` | carga saneada y guardado atómico de `config.json` |
+
+Los slots públicos (los que llama la interfaz) llevan `@pyqtSlot(...)` y
+deben usar `_try_lock()` / `_check_lock()` y liberar en `finally`.
+
+## Configuración
+
+| Archivo | Quién lo escribe | Qué guarda |
+|---|---|---|
+| `~/.config/korvex-audio-console/config.json` | solo el hilo de audio | canales, asignaciones, salidas, micro, ducking |
+| `~/.config/korvex-audio-console/ui.json` | solo la interfaz | bandeja, atajos, actualizaciones |
+| `~/.local/state/korvex-audio-console/korvex.log` | ambos (con cerrojo) | registro rotativo (1 MB) |
+
+Cada archivo tiene un único dueño, para que nunca escriban dos hilos el mismo.
+
+## Normas del proyecto
+
+- **Todo lo opcional viene desactivado de fábrica**: atajos, bandeja, ducking,
+  reducción de ruido, asignación automática… El usuario lo activa en Ajustes.
+- **Nunca dejar el audio del sistema roto**: al cerrar se devuelven las apps a
+  su salida y se quitan los módulos y procesos `korvex_*`, y al arrancar se
+  limpian los restos de un cierre brusco.
+- **Interfaz en español** (por ahora): los textos van en el código.
+- Lo que se crea en PipeWire lleva el prefijo `korvex_`, para reconocerlo.
+
+## Añadir cosas
+
+**Una página nueva**: crea `korvex/ui/pages/mipagina.py` con una clase
+`QWidget` que tenga `on_state_updated(state)`, añádela en
+`MainWindow.__init__` (barra lateral + `self.stack`) y conecta
+`worker.state_updated` a su `on_state_updated`.
+
+**Una función nueva del motor**: si encaja en un mixin existente, ahí; si no,
+crea `korvex/audio/worker_mifuncion.py` con `class MiFuncionMixin:` y
+añádelo a las bases de `AudioWorker`. Si la interfaz necesita verla, añade el
+campo a `AppState` (`audio/models.py`) y rellénalo en `_collect_state`.
+
+**Un ajuste nuevo**: si es del audio, en `config.json` (con lectura saneada en
+un `_xxx_cfg()` como `_mic_cfg`); si es solo de la interfaz, en
+`UI_DEFAULTS` de `prefs.py`. Valor por defecto: desactivado.
+
+## Pruebas y publicación
+
+```bash
+python3 -m pyflakes korvex korvexaudioconsole.py tests
+QT_QPA_PLATFORM=offscreen python3 -m pytest
+./build_deb.sh
+```
+
+Las pruebas no tocan el audio real (`tests/conftest.py` aísla `HOME` y usa Qt
+sin pantalla). GitHub Actions (`.github/workflows/ci.yml`) las pasa en cada
+push y construye el `.deb`.
+
+Para publicar una versión: sube `APP_VERSION` en `korvex/meta.py` y la insignia
+del README, añade la entrada en `CHANGELOG.md`, construye el `.deb` y crea la
+release `vX.Y.Z` en GitHub con el `.deb` adjunto (el actualizador de la app
+comprueba el nombre, la versión y la suma SHA-256).

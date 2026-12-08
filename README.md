@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="KorvexLogo-256.png" alt="KORVEX Audio Console" width="140">
+<img src="assets/KorvexLogo-256.png" alt="KORVEX Audio Console" width="140">
 
 # KORVEX Audio Console
 
@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.5.4-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.6.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -91,7 +91,7 @@ sin tocar la configuración de audio de tu sistema.
 Descarga el `.deb` desde [**Releases**](../../releases/latest) e instálalo:
 
 ```bash
-sudo apt install ./korvex-audio-console_1.5.2_all.deb
+sudo apt install ./korvex-audio-console_*_all.deb
 ```
 
 Listo: aparece en el menú de aplicaciones con su icono y `apt` instala todas las dependencias.
@@ -126,7 +126,7 @@ Necesitas además `pactl` y `parec` (paquete `pulseaudio-utils` o `libpulse` seg
 git clone https://github.com/mikicolmena/KORVEX-Audio-Console.git
 cd KORVEX-Audio-Console
 ./build_deb.sh
-sudo apt install ./korvex-audio-console_1.5.2_all.deb
+sudo apt install ./korvex-audio-console_*_all.deb
 ```
 
 </details>
@@ -243,7 +243,7 @@ Actívalo en <b>⚙️ Ajustes → Iniciar con el sistema</b>.
 <details>
 <summary><b>Algo raro pasa y quiero ver qué ocurre</b></summary>
 <br>
-Lanza la app desde una terminal con <code>korvex-audio-console</code>: los errores salen con el prefijo <code>[Korvex/…]</code>.
+KORVEX guarda un registro en <code>~/.local/state/korvex-audio-console/korvex.log</code> (adjúntalo si abres un issue). También puedes lanzar la app desde una terminal con <code>korvex-audio-console</code>: los mensajes salen con el prefijo <code>[Korvex/…]</code>.
 </details>
 
 ---
@@ -252,18 +252,37 @@ Lanza la app desde una terminal con <code>korvex-audio-console</code>: los error
 
 ```
 KORVEX-Audio-Console/
-├── korvexaudioconsole.py   # La aplicación completa
-├── build_deb.sh          # Genera el paquete .deb
-├── requirements.txt      # Dependencias pip
-├── KorvexLogo-*.png      # Iconos
+├── korvexaudioconsole.py   # Lanzador
+├── korvex/                 # El código de la app
+│   ├── app.py              #   arranque, instancia única, pantalla de carga
+│   ├── audio/              #   motor de audio (hilo propio): canales, salidas, micro…
+│   ├── apps/               #   identificación de apps y juegos (Steam, Epic…) e iconos
+│   ├── ui/                 #   interfaz: ventana, páginas, diálogos y controles
+│   └── resources/          #   logo que usa la app
+├── tests/                  # Pruebas automáticas (pytest)
+├── docs/ARCHITECTURE.md    # Cómo está organizado el código
+├── assets/                 # Logos e iconos originales
+├── build_deb.sh            # Genera el paquete .deb
+├── requirements.txt        # Dependencias pip
+├── CHANGELOG.md            # Historial de versiones
 └── LICENSE
 ```
+
+Más detalle en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
 ## 🤝 Contribuir
 
 ¡Las contribuciones son bienvenidas! Para cambios grandes, abre antes un [issue](../../issues) y lo hablamos.
+
+Antes de enviar cambios, pasa las comprobaciones (las mismas que hace GitHub en cada push):
+
+```bash
+pip3 install --user pyflakes pytest
+python3 -m pyflakes korvex korvexaudioconsole.py tests
+QT_QPA_PLATFORM=offscreen python3 -m pytest
+```
 
 ```bash
 git checkout -b feature/mi-mejora

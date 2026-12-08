@@ -3,3 +3,6 @@ build_deb/
 *.deb
 __pycache__/
 *.pyc
+.pytest_cache/
+*.egg-info/
+dist/

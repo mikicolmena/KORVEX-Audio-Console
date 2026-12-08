@@ -1,0 +1,43 @@
+# Comprobaciones en cada push y pull request: que el código no tenga errores
+# evidentes (pyflakes), que pasen las pruebas y que el .deb se pueda construir.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependencias del sistema (Qt sin pantalla)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 \
+            libfontconfig1 libdbus-1-3
+
+      - name: Dependencias de Python
+        run: pip install -r requirements.txt pyflakes pytest
+
+      - name: pyflakes
+        run: python -m pyflakes korvex korvexaudioconsole.py tests
+
+      - name: Pruebas
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest
+
+      - name: Construir el .deb
+        run: ./build_deb.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: korvex-audio-console_*_all.deb

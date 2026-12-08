@@ -1,0 +1,271 @@
+# Historial de cambios
+
+Todas las versiones de KORVEX Audio Console. Cada una se publica en
+[GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
+
+## [1.6.0] — 2026-12-08 · Pantalla de carga y código reorganizado
+
+#### Novedades
+
+- **Pantalla de carga.** Al abrir KORVEX aparece una pantalla negra con el logo en el centro (la K negra con borde blanco) mientras la app espera al servidor de audio y prepara tus canales. La ventana principal sale cuando el audio ya está listo. No aparece al arrancar minimizado con el sistema.
+- **Registro en archivo.** KORVEX guarda lo que va pasando en `~/.local/state/korvex-audio-console/korvex.log`. Antes solo se veía abriendo la app desde una terminal. El archivo se renueva solo al pasar de 1 MB y sirve para diagnosticar cualquier fallo.
+
+#### Mejoras
+
+- **Código reorganizado.** La app era un único archivo de casi 6.000 líneas. Ahora está repartida en módulos ordenados por temas:
+  - el motor de audio (canales, salidas, micro, ducking, vúmetros, configuración…);
+  - la identificación de apps y juegos;
+  - la interfaz, con una página por archivo.
+
+  Así es mucho más fácil añadir funciones nuevas sin romper otras. Para ti funciona exactamente igual.
+- **Pruebas automáticas.** 109 pruebas comprueban las partes importantes sin tocar tu audio: nombres de canales, configuración, ecualizador, actualizador, reconexión, páginas de la interfaz y pantalla de carga.
+- **Comprobación en GitHub.** Cada cambio que se sube se revisa solo: busca errores, pasa las pruebas y construye el `.deb`.
+- **Arranque más rápido desde el código fuente.** Ejecutando la app desde el código, KORVEX cargaba en cada arranque el logo original de 5000×5000 píxeles (100 MB). Ahora usa una copia de 512 px (18 KB) incluida en la app. La versión instalada ya usaba un icono pequeño, así que ahí no cambia nada.
+- **Documentación:**
+  - Guía de cómo está organizado el código (`docs/ARCHITECTURE.md`).
+  - Historial de todas las versiones (`CHANGELOG.md`).
+  - Ficha del proyecto (`pyproject.toml`).
+- **README:**
+  - Las instrucciones de instalación tenían escrita la versión 1.5.2. Ahora valen para cualquier versión.
+  - Explica dónde está el registro y cómo pasar las comprobaciones.
+- **Paquete `.deb`:**
+  - Ahora instala la carpeta de la app completa.
+  - Al desinstalar borra las cachés de Python que se hayan creado.
+  - Al construirlo comprueba todos los archivos.
+- **Logos** movidos a la carpeta `assets/`.
+
+#### Correcciones
+
+- Las notas de las versiones 1.5.3 y 1.5.4 aparecían vacías (solo un guion). Ya están corregidas en GitHub y en el historial.
+
+Tus canales, asignaciones y ajustes se mantienen. Los atajos de teclado, la bandeja y el ducking siguen como los tengas, y vienen desactivados en instalaciones nuevas.
+
+## [1.5.4] — 2026-12-07 · Reconexión más fiable y ducking sin restos
+
+#### Correcciones
+
+- **Reconexión más fiable con PipeWire.** Antes, KORVEX decidía si se había perdido la conexión mirando solo el tipo de error, y eso fallaba en los dos sentidos:
+  - Un error suelto, como una app que deja de sonar justo mientras KORVEX la revisa, podía hacer que se rehicieran todos los canales, con un pequeño corte de audio.
+  - Algunas desconexiones reales llegan con otro tipo de error. KORVEX solo lo apuntaba en el registro y nunca reconectaba.
+
+  Ahora, ante cualquier error, comprueba si PipeWire sigue respondiendo. Si responde, sigue normal y solo lo apunta; si no, reconecta.
+- **Ducking al borrar canales.** Si borrabas el canal que activa el ducking (por ejemplo, Discord), el ducking seguía apuntando a un canal que ya no existía. Y si luego creabas otro con el mismo nombre, heredaba ese papel sin que lo eligieras. Ahora, al borrarlo, el ducking se desactiva. Un canal borrado también desaparece de la lista de canales que se bajan.
+- **Ecualizador de canal.** Si al cambiar el ecualizador el filtro no conseguía arrancar de nuevo, el error no se avisaba. Ahora se avisa.
+- **Abrir KORVEX dos veces.** Ahora detecta bien que ya está abierta también en sistemas sin la carpeta de sesión habitual (`XDG_RUNTIME_DIR`), y no se abren dos a la vez.
+- **Actualizar desde la app.** Ahora KORVEX espera a que se cierre la ventana de actualización antes de reiniciarse, para que el cambio de versión sea más limpio.
+
+#### Mantenimiento interno
+
+- **Lista de volúmenes por app.** Al cerrar, KORVEX baja el volumen de algunas apps para que no suenen de golpe más fuerte, y lo apunta para devolverlo cuando vuelvan. Las apps que no volvían a abrirse se quedaban apuntadas para siempre. Ahora se olvidan a los 60 días, y se descartan las entradas dañadas.
+- **Memoria del registro.** La lista interna que evita repetir el mismo mensaje en el registro crecía sin límite con la app abierta semanas en la bandeja. Ahora tiene tope.
+
+Tus canales, asignaciones y ajustes se mantienen.
+
+## [1.5.3] — 2026-12-07 · Más estable y actualizaciones más seguras
+
+#### Correcciones
+
+- **Sin cortes de audio inesperados**: un error puntual al leer información de un proceso (por ejemplo, un juego que se cierra justo en ese momento) se tomaba por una caída de PipeWire, y KORVEX rehacía todos los canales. Ahora solo reconecta si el servidor de audio se ha caído de verdad.
+- **Cierre más limpio**: si cerrabas KORVEX justo mientras reconectaba, los enlaces con retardo y KORVEX Mic seguían funcionando por su cuenta. Ahora se paran siempre.
+- **«Oírme» tras un cierre brusco**: al volver a abrir, se quita el que quedó suelto, para que no te oigas por duplicado.
+- **Actualizador**: buscar actualizaciones mientras se descarga una ya no estropea la descarga. La ventana de actualización no se puede cerrar mientras instala, y KORVEX se reinicia con la versión nueva siempre.
+
+#### Mejoras
+
+- Los canales con tildes («Música») funcionan también con PulseAudio clásico.
+- En **Aplicaciones**, el desplegable de canales sigue el mismo orden que el Mezclador.
+- Un poco menos de CPU en segundo plano.
+- Al activar la segunda salida, los controles de retardo ya no parpadean.
+
+Tus canales, asignaciones y ajustes se mantienen.
+
+## [1.5.2] — 2026-12-07 · Avisos de actualización más rápidos
+
+#### KORVEX Audio Console 1.5.2
+
+##### ⬆️ Actualizaciones
+- KORVEX busca versiones nuevas **al arrancar y cada 6 horas** mientras está abierto. Antes solo lo hacía una vez al día al iniciar, y con la app siempre en la bandeja una versión nueva podía tardar un día en aparecer.
+- Puedes comprobarlo cuando quieras en **Ajustes → Actualizaciones → Buscar ahora**.
+
+##### 📥 Instalación
+Desde la app: pulsa **⬆ Actualizar** en la barra lateral.
+A mano:
+```bash
+sudo apt install ./korvex-audio-console_1.5.2_all.deb
+```
+
+## [1.5.1] — 2026-12-07 · Volumen por app, doble salida, micrófono y actualizaciones con un clic
+
+#### KORVEX Audio Console 1.5.1
+
+La versión más grande hasta ahora: incluye todo lo hecho desde la 1.2.2. **Al actualizar no pierdes nada**: tus canales, asignaciones y volúmenes se mantienen.
+
+> A partir de esta versión KORVEX **se actualiza solo con un clic**. Esta hay que instalarla a mano una vez (ver abajo).
+
+##### 🎛️ Aplicaciones
+- **Juegos con su nombre e icono oficiales**: los de la Epic Games Store (Fortnite ya no sale como «Unreal Engine»), GOG y Lutris, además de Steam.
+- **Iconos más fiables**: ya no se cuela el icono de un juego de Steam en Steam ni el de un panel en Ajustes, y se reconocen los programas de Wine y las apps Flatpak.
+- Cada app tiene su **barra de volumen con vúmetro**, su **MUTE** y su canal en la misma fila.
+- Las apps basadas en Chromium o Electron (Sidra, por ejemplo) ya no salen con el icono de Chromium.
+
+##### 🎚️ Mezclador
+- **Arrastra los canales** por su nombre para ordenarlos. System se queda siempre el primero.
+- **Ecualizador por canal** (botón EQ): graves, medios y agudos ±12 dB, que suenan al momento mientras mueves los mandos.
+
+##### 🎙️ Micrófono (nuevo)
+- **KORVEX Mic**: tu micro como micrófono virtual. En Discord u OBS eliges «KORVEX Mic».
+- **Ecualizador de voz** con estilos: voz de radio, más clara o más grave.
+- **Cambio de voz**: el tono sube o baja hasta 12 semitonos. Usa `rubberband-ladspa`, que el .deb instala solo.
+- **Oírte** por la salida principal para comprobar cómo suenas.
+
+##### 🎧 Doble salida (nuevo)
+- El sonido sale por **dos dispositivos a la vez**: dos auriculares, o auriculares y altavoces.
+- La segunda salida tiene su **volumen** y su **retardo**, para sincronizar con unos auriculares Bluetooth.
+- **Salida por canal**: cada canal va a las dos salidas, solo a la principal o solo a la segunda. Por ejemplo, la música por los altavoces y Discord por los auriculares.
+
+##### ⚙️ Ajustes
+- **Volumen máximo de seguridad**: ningún canal pasa del tope que elijas.
+- **Ducking**: baja la música o el juego mientras suena Discord y los sube suavemente al acabar.
+- **Atajos de teclado globales** (KDE): mutear un canal, subir o bajar su volumen, mutear todo y mostrar la ventana. Vienen sin teclas asignadas; las eliges en Preferencias del sistema → Atajos. En otros escritorios: `korvex-audio-console --action mute:Gaming`.
+- **Actualizaciones con un clic**: KORVEX avisa cuando hay una versión nueva. Al pulsar el botón la descarga, comprueba que es la publicada (SHA-256), la instala pidiendo tu contraseña y se reinicia.
+
+Las funciones nuevas vienen **desactivadas de serie**, y los ecualizadores empiezan en plano.
+
+##### 🔧 Más cosas
+- Fiabilidad (1.2.3): los volúmenes de los canales se guardan bien y ya no cuentan doble, el cierre es limpio (también con Ctrl+C o al apagar), la app es de instancia única, la rueda del ratón ya no cambia los desplegables y Bluetooth vuelve a su canal enseguida.
+- Los vúmetros solo se leen en la pestaña que se ve, así que la app gasta algo menos de CPU que la 1.2.3.
+- La línea bajo el nombre de cada canal pasa a ser gris, como los bordes.
+
+##### 📥 Instalación
+```bash
+sudo apt install ./korvex-audio-console_1.5.1_all.deb
+```
+Cierra la versión anterior antes de abrir la nueva.
+
+## [1.2.2] — 2026-11-28 · Juegos de Steam, salida de respaldo e iconos
+
+#### 🎮 Juegos de Steam bien integrados, sonido que no se pierde y más
+
+Esta versión mejora mucho cómo se ven y se enrutan los juegos, y evita quedarte sin sonido cuando desconectas unos auriculares. **Al actualizar no pierdes nada**: tus canales y asignaciones se mantienen.
+
+---
+
+##### 🎮 Integración con Steam
+- **Los juegos aparecen con su nombre e icono reales.** Antes, todos los juegos de Proton salían como «Wine64 Preloader». Ahora KORVEX lee el ID de Steam del juego y muestra su nombre oficial y su icono.
+- **Una fila por juego.** Muchos juegos abren varios flujos de audio (Ready Or Not, por ejemplo, abre 3). Ahora se agrupan en una sola fila, y al cambiar de canal se mueven todos, también los que el juego abra a mitad de partida.
+- **Cada juego recuerda su canal.** Las asignaciones antiguas siguen funcionando como respaldo.
+- Si algo saca un flujo de su canal, KORVEX lo devuelve (con un límite de reintentos).
+
+##### 🔊 Salida de audio
+- **Ya no te quedas sin sonido al apagar los auriculares Bluetooth.** Si tu salida guardada no está conectada, el audio va por otro dispositivo, y vuelve solo a tus auriculares cuando los conectas.
+- **La salida del sistema se mantiene en «System»**, aunque el sistema la cambie solo al conectar o desconectar dispositivos.
+- En **Salida Maestra** ya puedes elegir el dispositivo que aparece seleccionado, y se avisa cuando se está usando el respaldo.
+
+##### 🖼️ Iconos
+- **Las apps sin icono ahora lo tienen** (por ejemplo, Discord). KORVEX lo busca como el menú de aplicaciones: tu tema de iconos, los accesos directos instalados y las demás carpetas de iconos del sistema.
+- Los procesos auxiliares usan el icono de su app principal (p. ej. Steam).
+
+##### ⚙️ Ajustes
+- **Nueva sección «Acerca de»**: versión, licencia (se puede leer completa desde la app) y enlace al código fuente.
+
+##### 🐛 Correcciones
+- Al cerrarse varias apps a la vez se podían borrar filas equivocadas de la tabla.
+
+---
+
+##### 📥 Instalación / actualización
+
+```bash
+sudo apt install ./korvex-audio-console_1.2.2_all.deb
+```
+
+Si tenías la app abierta, ciérrala y vuelve a abrirla después de instalar.
+
+**Changelog completo:** [v1.1.0...v1.2.2](../../compare/v1.1.0...v1.2.2)
+
+## [1.1.0] — 2026-11-02 · Nuevo nombre y correcciones importantes
+
+#### 🎚️ KORVEX Stream Deck ahora es **KORVEX Audio Console**
+
+Nuevo nombre, mismo mezclador. Esta versión corrige varios fallos importantes y hace la app más fiable. **Al actualizar no pierdes nada**: tus canales, asignaciones y autostart se migran solos la primera vez que abres la app.
+
+---
+
+##### 🐛 Correcciones
+
+- **Renombrar un canal ya funciona.** Antes siempre daba error. Ahora el canal se renombra al momento y las apps que estaban sonando siguen en él, con su volumen y mute.
+- **Los nombres con espacios ya no se cortan.** Un canal llamado «Mi Música» se creaba como «Mi». Las asignaciones que se guardaron con el nombre cortado se corrigen automáticamente.
+- **Los nombres con comillas ya no fallan.** Crear un canal como `Mike's` ya no da error.
+- **Lectura correcta del volumen y del mute de cada app.**
+
+##### ✨ Mejoras
+
+- **Apps fuera del mezclador.** Las apps que suenan directamente en un dispositivo físico aparecen como «— Fuera del mezclador —» en vez de mostrar un canal que no es el suyo.
+- **Fader más fluido.** Al arrastrarlo, los cambios se agrupan en lugar de enviar decenas de órdenes por segundo.
+- **Configuración a prueba de cortes.** El guardado es atómico, y si `config.json` se corrompe se guarda una copia en lugar de perderlo.
+- **Errores visibles.** Lanzando `korvex-audio-console` desde una terminal ves los avisos con el prefijo `[Korvex/…]`.
+- **Icono correcto en Wayland** (GNOME/KDE).
+
+##### 📦 Paquete
+
+- El paquete pasa a llamarse `korvex-audio-console` y **sustituye automáticamente** a `korvex-streamdeck`, así que no te quedarán dos apps en el menú.
+- Todas las dependencias se instalan con `apt` (`python3-pulsectl`). El instalador ya no usa `pip`.
+- Licencia MIT incluida.
+
+---
+
+##### 📥 Instalación / actualización
+
+```bash
+sudo apt install ./korvex-audio-console_1.1.0_all.deb
+```
+
+▎ 💡 Si tenías la 1.0.0, el instalador antiguo pudo dejar una copia de pulsectl instalada con pip. Es opcional, pero puedes quitarla con:
+▎ sudo pip3 uninstall --break-system-packages pulsectl
+
+## [1.0.0] — 2026-09-11 · Mezclador de audio virtual para Linux
+
+### 🎚️ KORVEX Stream Deck v1.0.0
+
+Primera versión estable del mezclador de audio virtual para Linux.
+Crea canales independientes, asigna aplicaciones a cada uno y controla
+su volumen sin tocar la configuración del sistema.
+
+---
+
+#### ✨ Qué incluye
+
+##### 🎛️ Mezclador de canales
+- Canales virtuales ilimitados (System, Gaming, Music, Discord, …)
+- Fader vertical independiente por canal
+- Mute por canal
+- Vúmetros en tiempo real calculados desde el monitor del sink
+- Ancho dinámico según el nombre del canal
+- Confirmación al borrar (hay que escribir el nombre)
+
+##### 🧭 Enrutamiento de aplicaciones
+- Lista de apps con **icono real** del tema del sistema
+- Nombre formateado (primera mayúscula, guiones → espacios)
+- Selector de canal por app
+- Asignación persistente entre reinicios
+- Al borrar un canal, sus apps pasan automáticamente a **System**
+
+##### 🎧 Salida maestra
+- Selección del dispositivo físico (se guarda en el config)
+- Todo el audio mezclado sale por el dispositivo elegido
+
+##### ⚙️ Extras
+- Autostart con el sistema activable desde la propia app
+- Configuración persistente en `~/.config/korvex-streamdeck/config.json`
+- Reconexión automática si PipeWire/PulseAudio se reinicia
+- Filtro de streams internos (loopbacks, speech-dispatcher, etc.)
+- Interfaz en PyQt6 con tema oscuro
+
+---
+
+#### 📥 Instalación en Debian/Ubuntu
+
+Descarga el `.deb` adjunto y ejecuta:
+
+```bash
+sudo apt install ./korvex-streamdeck_1.0.0_all.deb

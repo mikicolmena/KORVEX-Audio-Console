@@ -1,0 +1,114 @@
+"""Vúmetros: qué lectores parec están activos según lo que se ve."""
+
+import time
+from typing import Dict, Optional
+
+from PyQt6.QtCore import pyqtSlot
+
+from korvex.audio.peaks import PeakReader
+from korvex.audio.tools import HAS_PAREC
+
+
+class MetersMixin:
+
+    @property
+    def _meters_enabled(self) -> bool:
+        return self._meter_mode != "off"
+
+    @pyqtSlot(str)
+    def set_meter_mode(self, mode: str):
+        """Qué vúmetros se leen: "channels" (Mezclador), "apps" (Aplicaciones)
+        u "off" (ventana oculta/minimizada u otra pestaña). Cada vúmetro es un
+        parec con 50 lecturas/s: solo se leen los que se están viendo."""
+        if mode not in ("channels", "apps", "mic", "off") or mode == self._meter_mode: return
+        old, self._meter_mode = self._meter_mode, mode
+        # Lo que deja de verse: se para y se pone a 0 (que al volver no se vea
+        # el último nivel congelado). El lector del ducking sigue siempre.
+        zero = {}
+        for key in list(self._peak_readers):
+            kind = self._reader_kind(key)
+            if kind != "duck" and kind != mode:
+                self._stop_peak_reader(key); zero[key] = 0.0
+        if old == "channels" or mode == "off":
+            zero.update({sn: 0.0 for sn in self._channel_volumes})
+        self._last_peaks = {}
+        if zero: self.peaks_updated.emit(zero)
+        if mode == "off":
+            if self._peak_timer: self._peak_timer.stop()
+            return
+        # (los del micro arrancan en el siguiente sondeo, en _sync_mic)
+        if self._running and not self._reconnecting:
+            if self._peak_timer: self._peak_timer.start()
+            if mode == "channels":
+                for sn in list(self._channel_volumes):
+                    if self._sink_exists(sn): self._start_peak_reader(sn)
+            # los de apps arrancan en el siguiente sondeo (_sync_app_meters)
+
+    @pyqtSlot(bool)
+    def set_meters_enabled(self, enabled: bool):
+        """Compatibilidad: True = vúmetros del mezclador, False = ninguno."""
+        self.set_meter_mode("channels" if enabled else "off")
+
+    @staticmethod
+    def _reader_kind(key: str) -> str:
+        if key.startswith("app:"): return "apps"
+        if key.startswith("duck:"): return "duck"
+        if key == "mic": return "mic"
+        return "channels"
+
+    def _start_peak_reader(self, sink_name: str, stream_index: Optional[int] = None,
+                           device: Optional[str] = None, kind: Optional[str] = None):
+        if not HAS_PAREC: return
+        kind = kind or ("apps" if stream_index is not None else "channels")
+        # El del ducking va siempre; el resto, solo si se está viendo
+        if kind != "duck" and self._meter_mode != kind: return
+        old = self._peak_readers.get(sink_name)
+        if old is not None:
+            if old.stream_index != stream_index or old.device != device:
+                self._stop_peak_reader(sink_name)       # la app cambió de flujo principal
+            elif old.is_alive():
+                return
+            # parec murió (p. ej. el sink se suspendió o se recreó): se relanza,
+            # pero como mucho una vez cada 5 s para no entrar en bucle.
+            elif time.time() - old.started_at < 5.0:
+                return
+            else:
+                self._peak_readers.pop(sink_name, None)
+        reader = PeakReader(sink_name, self._peak_cache, self._peak_lock, stream_index, device)
+        reader.start()
+        self._peak_readers[sink_name] = reader
+
+    def _sync_app_meters(self, principals: Dict[str, int]):
+        """Un vúmetro por app (el de su flujo principal) mientras se ve la
+        pestaña Aplicaciones."""
+        if self._meter_mode != "apps":
+            return
+        for key in [k for k in self._peak_readers if k.startswith("app:")]:
+            if key[4:] not in principals: self._stop_peak_reader(key)
+        for app_key, si_idx in principals.items():
+            self._start_peak_reader(f"app:{app_key}", si_idx)
+
+    def _stop_peak_reader(self, sink_name: str):
+        reader = self._peak_readers.pop(sink_name, None)
+        if reader: reader.stop()
+        with self._peak_lock: self._peak_cache.pop(sink_name, None)
+
+    def _stop_all_peak_readers(self):
+        for sn in list(self._peak_readers.keys()):
+            self._stop_peak_reader(sn)
+
+    @pyqtSlot()
+    def _emit_peaks(self):
+        if not self._running or self._stopping or self._reconnecting: return
+        with self._peak_lock:
+            snapshot = {k: v for k, v in self._peak_cache.items() if not k.startswith("duck:")}
+        for sn in list(snapshot.keys()):
+            if self._channel_mutes.get(sn, False) or self._channel_volumes.get(sn, 100) == 0:
+                snapshot[sn] = 0.0
+            else:
+                snapshot[sn] = round(snapshot[sn], 3)
+        # En silencio no se manda nada: antes eran 50 señales/s con todo a 0
+        if snapshot == self._last_peaks: return
+        self._last_peaks = snapshot
+        try: self.peaks_updated.emit(snapshot)
+        except Exception: pass

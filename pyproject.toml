@@ -1,0 +1,31 @@
+# Metadatos del proyecto y configuración de las herramientas.
+# La versión vive en korvex/meta.py (APP_VERSION) y se empaqueta con build_deb.sh.
+[project]
+name = "korvex-audio-console"
+description = "Mezclador de audio virtual para Linux (PipeWire/PulseAudio), pensado para streaming"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "mikicolmena" }]
+requires-python = ">=3.10"
+dependencies = ["PyQt6>=6.4.0", "pulsectl>=23.5.0,<25.0.0"]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/mikicolmena/KORVEX-Audio-Console"
+Issues = "https://github.com/mikicolmena/KORVEX-Audio-Console/issues"
+
+[project.scripts]
+korvex-audio-console = "korvex.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "korvex.meta.APP_VERSION" }
+
+[tool.setuptools.packages.find]
+include = ["korvex*"]
+
+[tool.setuptools.package-data]
+korvex = ["resources/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
