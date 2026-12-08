@@ -3,6 +3,18 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.9.1] — 2026-12-08 · Compatibilidad con chiaki-ng y mandos
+
+#### Correcciones
+
+- **La vibración del DualSense ya no se oye en los cascos.** chiaki-ng (y Steam) abren dos salidas de audio con el mismo nombre: el sonido del juego y la vibración háptica, que va dirigida al mando. KORVEX metía las dos en el canal del juego, así que la vibración se oía como un zumbido en los cascos y el mando dejaba de vibrar. Ahora KORVEX deja en paz cualquier salida dirigida a un mando (DualSense o DualShock) y no la muestra en la lista de apps.
+- **Si el mando se desconecta en plena partida**, el sistema manda la vibración a la salida por defecto, que es un canal de KORVEX. KORVEX la silencia hasta que el mando vuelve, y entonces se la devuelve con el sonido activado.
+
+#### Cómo se ha comprobado
+
+- Se ha visto el fallo en una partida real con chiaki-ng: la salida de vibración (4 canales) acababa en el canal *Juegos*.
+- Pruebas nuevas para la salida del mando: se ignora, vuelve al mando si cae en un canal, se silencia mientras el mando no está y recupera el sonido cuando vuelve. Los reintentos de mover el audio están limitados para que KORVEX no se pelee con otro programa.
+
 ## [1.9.0] — 2026-12-08 · KORVEX en inglés
 
 #### Novedades

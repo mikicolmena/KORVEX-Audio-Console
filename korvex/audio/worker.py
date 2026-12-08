@@ -72,6 +72,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         self.config = self._load_config()
         self._move_attempts: Dict[int, tuple] = {}   # si -> (intentos, último)
         self._resolver = AppResolver()
+        self._muted_controller_streams: set = set()   # vibración silenciada sin mando
         self._volume_checked: set = set()   # flujos ya revisados por _restore_app_volumes
         self._last_sink_set: Dict[str, float] = {}   # sink -> cuándo le pusimos vol/mute
         self._graph_ready_at = 0.0
@@ -308,6 +309,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         current_si_idx = {si.index for si in sink_inputs}
         for k in [k for k in self._move_attempts if k not in current_si_idx]:
             del self._move_attempts[k]
+
+        self._guard_controller_streams(sink_inputs, all_sinks_by_idx,
+                                       all_sinks_by_name, now)
 
         for sn in raw.keys():
             self._start_peak_reader(sn)   # arranca o relanza si parec murió

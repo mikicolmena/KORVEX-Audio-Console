@@ -2,7 +2,7 @@
 
 
 APP_NAME = "KORVEX Audio Console"
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 APP_AUTHOR = "mikicolmena"
 APP_REPO_URL = "https://github.com/mikicolmena/KORVEX-Audio-Console"
 APP_COPYRIGHT = f"© 2026 {APP_AUTHOR}"

@@ -183,6 +183,58 @@ class GraphMixin:
         except Exception: pass
         return False
 
+    # Salidas de audio de mandos: el DualSense lleva en sus canales traseros
+    # la vibración háptica, y el DualShock 4 tiene altavoz propio.
+    CONTROLLER_SINK_HINTS = ("dualsense", "dualshock", "wireless_controller")
+
+    def _controller_target(self, si) -> str:
+        """Si el flujo va dirigido a propósito al altavoz o a los hápticos de un
+        mando (p. ej. la vibración del DualSense en chiaki-ng o Steam), devuelve
+        el nombre de ese sink; si no, cadena vacía."""
+        try:
+            target = si.proplist.get("target.object", "") or ""
+        except Exception:
+            return ""
+        low = target.lower()
+        return target if any(k in low for k in self.CONTROLLER_SINK_HINTS) else ""
+
+    def _guard_controller_streams(self, sink_inputs, sinks_by_idx, sinks_by_name, now):
+        """Saca de los canales de KORVEX los flujos de vibración de los mandos.
+
+        Si uno acaba en un canal (por ejemplo porque el mando se desconectó y
+        WirePlumber lo mandó a la salida por defecto), se oiría como un zumbido
+        en los cascos. Se devuelve a su mando y, si el mando no está, se
+        silencia hasta que vuelva."""
+        live = set()
+        for si in sink_inputs:
+            target = self._controller_target(si)
+            if not target:
+                continue
+            live.add(si.index)
+            so = sinks_by_idx.get(si.sink)
+            on_channel = so is not None and so.name.startswith(self.OUR_PREFIX)
+            if not on_channel:
+                if si.index in self._muted_controller_streams:
+                    try: self.pulse.sink_input_mute(si.index, False)
+                    except Exception as e:
+                        if not is_index_error(e): log_once("HAPTICS", f"{si.index}: {e}")
+                    self._muted_controller_streams.discard(si.index)
+                continue
+            dest = sinks_by_name.get(target)
+            tries, last = self._move_attempts.get(si.index, (0, 0.0))
+            if dest is not None and tries < 5 and now - last >= 1.5 * tries:
+                self._move_attempts[si.index] = (tries + 1, now)
+                try: self.pulse.sink_input_move(si.index, dest.index)
+                except Exception as e:
+                    if not is_index_error(e): log_once("HAPTICS", f"{si.index}: {e}")
+            elif dest is None and si.index not in self._muted_controller_streams:
+                try:
+                    self.pulse.sink_input_mute(si.index, True)
+                    self._muted_controller_streams.add(si.index)
+                except Exception as e:
+                    if not is_index_error(e): log_once("HAPTICS", f"{si.index}: {e}")
+        self._muted_controller_streams &= live
+
     # ✅ NUEVO: filtrar streams internos del sistema que no son apps de usuario
     def _should_ignore_sink_input(self, si) -> bool:
         """Ignora streams del sistema que no queremos mostrar."""
@@ -195,6 +247,10 @@ class GraphMixin:
             if binary.startswith("sd_") or app_name.startswith("speech-dispatcher"):
                 return True
             if "speech-dispatcher" in node_name:
+                return True
+
+            # Vibración/altavoz de un mando: no es audio para los canales
+            if self._controller_target(si):
                 return True
 
             # Otros streams internos comunes que no aportan nada al usuario
