@@ -33,6 +33,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
     peaks_updated = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
     operation_finished = pyqtSignal(bool, str)
+    # Resultado de un atajo, para el aviso en pantalla: {"kind": "channel",
+    # "name", "volume", "mute"} o {"kind": "mic", "mute"}
+    action_feedback = pyqtSignal(dict)
     finished = pyqtSignal()
 
     MASTER_SINK_NAME = "korvex_master"
@@ -292,7 +295,8 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         state = AppState()
         now = time.time()
         all_sinks_list = self.pulse.sink_list()   # una sola consulta por sondeo
-        server_default = self.pulse.server_info().default_sink_name or ""
+        server = self.pulse.server_info()
+        server_default = server.default_sink_name or ""
         raw = self._get_current_channels_raw(all_sinks_list)
         assignments = self.config.get("assignments", {})
         all_sinks_by_idx = {s.index: s for s in all_sinks_list}
@@ -359,6 +363,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
                 if tv is None: tv = assignments.get(alias)
             if tv is None and ident.binary != ident.key:
                 tv = assignments.get(ident.binary)
+            if tv is None:
+                # Juego nuevo sin canal: asignación automática (si está activada)
+                tv = self._auto_assign(ident, raw)
             target_sink_name = next((sn for sn, ci in raw.items()
                                      if ci["description"] == tv), None) if tv else None
             # Restaurar/normalizar el volumen propio de la app (una vez por flujo),
@@ -440,7 +447,11 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         state.sources = self._physical_sources(sources)
         mic = self._mic_cfg()
         mic["active"] = any(so.name == self.MIC_SOURCE for so in sources)
+        # Mute del micro del sistema (para la bandeja cuando no se usa KORVEX Mic)
+        dsrc = next((so for so in sources if so.name == (server.default_source_name or "")), None)
+        mic["system_mute"] = bool(dsrc.mute) if dsrc is not None else False
         state.mic = mic
+        state.auto_assign = self._auto_assign_cfg()
         state.ducking = self._duck_cfg()
         state.fx_supported = self._fx_supported()
         state.pitch_supported = rubberband_available()

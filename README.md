@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.6.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.7.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -75,7 +75,11 @@ sin tocar la configuración de audio de tu sistema.
 - **Iconos de cada app** tomados del tema del sistema
 - **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de la **Epic Games Store** (launcher de Epic, Heroic, Legendary o Epic dentro de Lutris/Bottles), con su nombre e icono oficiales; el resto, con el nombre de su `.exe`
 - **Arranque con el sistema** y **bandeja del sistema** (opcional) desde Ajustes
-- **Atajos de teclado globales** (KDE) para mutear o subir/bajar canales, también dentro de un juego
+- **Atajos de teclado globales** (KDE) para mutear o subir/bajar canales y mutear el micro, también dentro de un juego, con **aviso en pantalla** opcional
+- **Órdenes para Stream Deck o macros**: `korvex-audio-console --action set:Gaming:50`, `mute:Discord`, `mic:mute`…
+- **Control rápido desde la bandeja**: mutear cada canal, todo o el micro sin abrir la ventana
+- **Juegos nuevos a su canal**: los juegos de Steam, Epic, GOG, Heroic o Lutris pueden ir solos al canal que elijas
+- **Copia de seguridad**: exporta e importa todos tus ajustes
 - **Actualización con un clic** cuando sale una versión nueva
 
 </td>

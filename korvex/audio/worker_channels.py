@@ -6,6 +6,7 @@ from typing import Dict, List
 import pulsectl
 from PyQt6.QtCore import pyqtSlot
 
+from korvex.actions import STEP
 from korvex.audio.filters import clean_eq
 from korvex.audio.util import generate_sink_name, is_index_error, sanitize_channel_name
 from korvex.log import log
@@ -157,10 +158,11 @@ class ChannelsMixin:
             log("ERROR", f"set_volume_cap: {e}")
         finally: self._unlock()
 
-    @pyqtSlot(str, str)
-    def channel_action(self, action, channel):
-        """Atajos de teclado y --action: "mute", "up" o "down" sobre un canal
-        (por nombre visible o sink); canal "*" + "mute" = mutear/desmutear todos."""
+    @pyqtSlot(str, str, int)
+    def channel_action(self, action, channel, value=-1):
+        """Atajos, --action y bandeja: "mute", "up", "down" o "set" (con
+        `value` 0-100) sobre un canal (por nombre visible o sink); canal "*" +
+        "mute" = mutear/desmutear todos. Avisa del resultado (action_feedback)."""
         sinks = list(self._channel_volumes)
         if channel == "*" and action == "mute":
             targets = sinks
@@ -170,19 +172,29 @@ class ChannelsMixin:
                  if d.lower() == (channel or "").lower()]
         if not targets:
             log("ACTION", f"canal desconocido: {channel!r}"); return
+        names = self._channel_descriptions()
+        sn = targets[0]
         if action == "mute":
             if channel == "*":
-                new = not all(self._channel_mutes.get(sn, False) for sn in targets)
-                for sn in targets:
-                    if self._channel_mutes.get(sn, False) != new: self.toggle_mute(sn)
-            else:
-                self.toggle_mute(targets[0])
-        elif action in ("up", "down"):
-            sn = targets[0]
+                new = not all(self._channel_mutes.get(t, False) for t in targets)
+                for t in targets:
+                    if self._channel_mutes.get(t, False) != new: self.toggle_mute(t)
+                self.action_feedback.emit({"kind": "all", "mute": new})
+                return
+            self.toggle_mute(sn)
+        elif action in ("up", "down", "set"):
             cur = self._channel_volumes.get(sn, 100)
-            self.set_volume(sn, cur + (5 if action == "up" else -5))
+            if action == "set":
+                if value is None or value < 0: return
+                new_vol = value
+            else:
+                new_vol = cur + (STEP if action == "up" else -STEP)
+            self.set_volume(sn, new_vol)
         else:
-            log("ACTION", f"acción desconocida: {action!r}")
+            log("ACTION", f"acción desconocida: {action!r}"); return
+        self.action_feedback.emit({"kind": "channel", "name": names.get(sn, sn),
+                                   "volume": self._channel_volumes.get(sn, 100),
+                                   "mute": bool(self._channel_mutes.get(sn, False))})
 
     def _channel_descriptions(self) -> Dict[str, str]:
         res = {}
@@ -263,6 +275,9 @@ class ChannelsMixin:
             for b, c in list(self.config.get("assignments", {}).items()):
                 if c == dead_name:
                     self.config["assignments"][b] = self.SYSTEM_CHANNEL_VISIBLE_NAME
+            auto = self.config.get("auto_assign")
+            if isinstance(auto, dict) and auto.get("channel") == dead_name:
+                auto["channel"] = ""; auto["enabled"] = False
             # El ducking no puede seguir apuntando a un canal que ya no existe
             # (si luego se creaba otro con el mismo nombre, heredaba el papel)
             duck = self.config.get("ducking")
@@ -310,6 +325,9 @@ class ChannelsMixin:
             for b, c in self.config.get("assignments", {}).items():
                 if c == info["description"]:
                     self.config["assignments"][b] = new_visible_name
+            auto = self.config.get("auto_assign")
+            if isinstance(auto, dict) and auto.get("channel") == info["description"]:
+                auto["channel"] = new_visible_name
             self._save_config()
             self.operation_finished.emit(True, "Renombrado")
         except Exception as e:

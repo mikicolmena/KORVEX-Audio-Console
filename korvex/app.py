@@ -10,12 +10,14 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from korvex.autostart import migrate_legacy_install
+from korvex.backup import apply_backup
 from korvex.log import log, setup_file_log
 from korvex.meta import APP_NAME, APP_VERSION
 from korvex.ui.branding import app_icon
 from korvex.ui.main_window import MainWindow
 from korvex.ui.splash import SplashScreen
 from korvex.ui.style import STYLESHEET, combo_arrow_stylesheet
+from korvex.updater import is_installed_package
 
 
 def _instance_socket_path() -> str:
@@ -208,10 +210,27 @@ def main():
         log("STOP", "el hilo de audio no respondió; salida forzada")
         sys.stdout.flush(); sys.stderr.flush()
         os._exit(code)
-    if w._restart_after_quit and os.path.isfile("/usr/bin/korvex-audio-console"):
-        # Recién actualizada: se arranca la versión nueva en este mismo proceso
-        log("UPDATE", "Reiniciando con la versión nueva")
+    if w.pending_import is not None:
+        # Ajustes importados: se escriben ahora, con el audio ya parado
+        try:
+            apply_backup(w.pending_import)
+            log("BACKUP", "ajustes importados aplicados")
+        except Exception as e:
+            log("ERROR", f"importar ajustes: {e}")
+    if w._restart_after_quit:
+        log("START", "Reiniciando")
         sys.stdout.flush(); sys.stderr.flush()
-        os.execv("/usr/bin/korvex-audio-console",
-                 ["korvex-audio-console"] + [a for a in sys.argv[1:] if a != "--minimized"])
+        os.execv(*_restart_command())
     sys.exit(code)
+
+
+def _restart_command() -> tuple:
+    """(ejecutable, argv) para volver a arrancar la app: la versión instalada
+    (tras actualizar, la nueva) o, desde el código fuente, el mismo script."""
+    args = [a for a in sys.argv[1:] if a != "--minimized"]
+    if is_installed_package():
+        return "/usr/bin/korvex-audio-console", ["korvex-audio-console"] + args
+    script = os.path.abspath(sys.argv[0])
+    if os.path.basename(script) == "__main__.py":           # python3 -m korvex
+        return sys.executable, [sys.executable, "-m", "korvex"] + args
+    return sys.executable, [sys.executable, script] + args

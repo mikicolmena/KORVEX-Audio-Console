@@ -25,6 +25,8 @@ def test_all_optional_features_off_by_default():
     assert UI_DEFAULTS["shortcuts_enabled"] is False
     assert UI_DEFAULTS["tray_on_close"] is False
     assert UI_DEFAULTS["start_minimized"] is False
+    assert UI_DEFAULTS["tray_icon"] is False
+    assert UI_DEFAULTS["osd_enabled"] is False
 
 
 def test_prefs_path_in_home(isolated_home):

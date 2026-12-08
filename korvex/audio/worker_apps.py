@@ -131,3 +131,39 @@ class AppsMixin:
         except Exception as e:
             if not is_index_error(e): log("ERROR", f"move_app: {e}")
         finally: self._unlock()
+
+    # ------------------------------------------------------------------
+    # Asignación automática de juegos (desactivada de fábrica)
+    # ------------------------------------------------------------------
+    # Claves de AppIdentity que son juegos reconocidos por su tienda/launcher
+    GAME_KEY_PREFIXES = ("steam:", "epic:", "gog:", "heroic:", "lutris:")
+
+    def _auto_assign_cfg(self) -> dict:
+        a = self.config.get("auto_assign")
+        a = a if isinstance(a, dict) else {}
+        return {"enabled": bool(a.get("enabled")), "channel": str(a.get("channel") or "")}
+
+    def _auto_assign(self, ident, raw: dict):
+        """Canal (nombre visible) para un juego sin asignación, o None. La
+        asignación se guarda: después se puede cambiar como cualquier otra."""
+        cfg = self._auto_assign_cfg()
+        if not cfg["enabled"] or not ident.key.startswith(self.GAME_KEY_PREFIXES):
+            return None
+        if not any(ci["description"] == cfg["channel"] for ci in raw.values()):
+            return None                       # el canal elegido ya no existe
+        self.config.setdefault("assignments", {})[ident.key] = cfg["channel"]
+        self._save_config()
+        log("MOVE", f"{ident.name}: juego nuevo -> {cfg['channel']} (asignación automática)")
+        return cfg["channel"]
+
+    @pyqtSlot(dict)
+    def set_auto_assign(self, cfg):
+        if not self._try_lock(timeout=2.0): return
+        try:
+            a = self.config.setdefault("auto_assign", {})
+            for k in ("enabled", "channel"):
+                if k in cfg: a[k] = cfg[k]
+            self._save_config()
+        except Exception as e:
+            log("ERROR", f"set_auto_assign: {e}")
+        finally: self._unlock()

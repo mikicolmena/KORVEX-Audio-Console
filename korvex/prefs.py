@@ -8,8 +8,11 @@ from korvex.log import log
 
 # Preferencias de la interfaz (hilo principal). Van aparte de config.json, que
 # es del hilo de audio, para que nunca escriban los dos el mismo archivo.
+# Todo lo opcional viene desactivado de fábrica (salvo buscar actualizaciones)
 UI_DEFAULTS = {"tray_on_close": False, "start_minimized": False,
-               "shortcuts_enabled": False,       # atajos globales (desactivados de serie)
+               "tray_icon": False,               # icono en la bandeja con control rápido
+               "shortcuts_enabled": False,       # atajos globales de KDE
+               "osd_enabled": False,             # aviso en pantalla al usar un atajo
                "check_updates": True, "last_update_check": 0.0}
 
 def _ui_prefs_path() -> str:

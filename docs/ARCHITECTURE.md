@@ -13,6 +13,8 @@ korvex/
 ├── prefs.py                 preferencias de la interfaz (ui.json)
 ├── autostart.py             arranque con el sistema
 ├── shortcuts.py             atajos globales (KDE, kglobalaccel)
+├── actions.py               órdenes de los atajos (mute:, up:, set:, mic:mute…)
+├── backup.py                exportar / importar los ajustes
 ├── updater.py               actualizaciones desde GitHub Releases
 ├── audio/                   MOTOR DE AUDIO (hilo propio)
 │   ├── worker.py            AudioWorker: arranque, parada, sondeo, reconexión
@@ -34,6 +36,8 @@ korvex/
 │   ├── dialogs.py           ecualizador, borrar/añadir canal, actualización
 │   ├── widgets.py           controles reutilizables (vúmetro, deslizadores…)
 │   ├── splash.py            pantalla de carga
+│   ├── tray.py              icono de la bandeja con control rápido
+│   ├── osd.py               aviso en pantalla al usar un atajo
 │   ├── branding.py          logo e icono
 │   └── style.py             colores y hoja de estilo
 └── resources/               logo.png (512 px) que usa la app
@@ -78,9 +82,9 @@ Cada `worker_*.py` define un mixin y todos comparten estado a través de `self`:
 | `worker_graph.py` | módulos de Pulse, sinks de KORVEX, limpieza de restos |
 | `worker_routing.py` | salida principal, segunda salida, retardos, ruta por canal |
 | `worker_channels.py` | volumen, mute, orden, tope, EQ, crear/borrar/renombrar canales |
-| `worker_apps.py` | volumen y mute por app, asignación de apps a canales |
+| `worker_apps.py` | volumen y mute por app, asignación de apps a canales (y automática de juegos) |
 | `worker_ducking.py` | ducking |
-| `worker_mic.py` | KORVEX Mic |
+| `worker_mic.py` | KORVEX Mic y mutear el micro con un atajo |
 | `worker_meters.py` | qué vúmetros se leen según lo que se ve |
 | `worker_config.py` | carga saneada y guardado atómico de `config.json` |
 
@@ -118,6 +122,11 @@ Cada archivo tiene un único dueño, para que nunca escriban dos hilos el mismo.
 crea `korvex/audio/worker_mifuncion.py` con `class MiFuncionMixin:` y
 añádelo a las bases de `AudioWorker`. Si la interfaz necesita verla, añade el
 campo a `AppState` (`audio/models.py`) y rellénalo en `_collect_state`.
+
+**Una orden nueva para los atajos**: añádela en `korvex/actions.py`
+(`parse_action` y `HELP_LINES`, que es la ayuda que se ve en Ajustes) y
+atiéndela en `MainWindow.handle_action`. La misma orden sirve para los atajos
+de KDE, `--action` y el menú de la bandeja.
 
 **Un ajuste nuevo**: si es del audio, en `config.json` (con lectura saneada en
 un `_xxx_cfg()` como `_mic_cfg`); si es solo de la interfaz, en

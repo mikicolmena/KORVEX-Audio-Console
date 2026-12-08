@@ -110,6 +110,32 @@ class MicMixin:
         except Exception as e:
             if not is_index_error(e): log_once("MIC", f"volumen: {e}")
 
+    @pyqtSlot()
+    def toggle_mic_mute(self):
+        """Atajo «mic:mute»: mutea/desmutea KORVEX Mic si está activo y, si no,
+        el micrófono por defecto del sistema (así sirve aunque no uses KORVEX Mic)."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            cfg = self._mic_cfg()
+            mic = next((so for so in self.pulse.source_list() if so.name == self.MIC_SOURCE), None)
+            if cfg["enabled"] and mic is not None:
+                self.config.setdefault("mic", {})["mute"] = not cfg["mute"]
+                self._save_config()
+                self._apply_mic_state(mic)
+                new = not cfg["mute"]
+            else:
+                name = self.pulse.server_info().default_source_name or ""
+                src = next((so for so in self.pulse.source_list() if so.name == name), None)
+                if src is None:
+                    log("ACTION", "no hay micrófono para mutear"); return
+                new = not bool(src.mute)
+                self.pulse.source_mute(src.index, new)
+            log("ACTION", f"micrófono {'muteado' if new else 'activo'}")
+            self.action_feedback.emit({"kind": "mic", "mute": new})
+        except Exception as e:
+            log("ERROR", f"toggle_mic_mute: {e}")
+        finally: self._unlock()
+
     @pyqtSlot(dict)
     def set_mic(self, changes):
         """Cambia la config del micro (solo las claves que vengan)."""

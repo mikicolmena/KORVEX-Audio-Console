@@ -5,9 +5,11 @@ from typing import Dict, Optional
 
 from PyQt6.QtCore import QThread, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
-    QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu,
-    QMessageBox, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
+
+from korvex.actions import parse_action
 
 from korvex.audio.worker import AudioWorker
 from korvex.log import log
@@ -16,18 +18,22 @@ from korvex.prefs import load_ui_prefs, save_ui_prefs
 from korvex.shortcuts import GlobalShortcuts
 from korvex.ui.branding import app_icon
 from korvex.ui.dialogs import UpdateDialog
+from korvex.ui.osd import Osd
 from korvex.ui.pages.apps import AppsPage
 from korvex.ui.pages.channels import ChannelsPage
 from korvex.ui.pages.mic import MicPage
 from korvex.ui.pages.output import OutputPage
 from korvex.ui.pages.settings import SettingsPage
+from korvex.ui.tray import TrayController
 from korvex.updater import UpdateChecker
 
 
 class MainWindow(QMainWindow):
     shutdown_requested = pyqtSignal()
     meter_mode_changed = pyqtSignal(str)
-    channel_action_requested = pyqtSignal(str, str)
+    channel_action_requested = pyqtSignal(str, str, int)    # (acción, canal, valor o -1)
+    mic_mute_requested = pyqtSignal()
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("KORVEX Audio Console")
@@ -67,7 +73,16 @@ class MainWindow(QMainWindow):
         self.output_page = OutputPage(self.worker)
         self._quitting = False          # True = cerrar de verdad (no a la bandeja)
         self._tray_hint_shown = False
-        self._tray: Optional[QSystemTrayIcon] = None
+        self.tray = TrayController(self._app_icon if not self._app_icon.isNull()
+                                   else self.windowIcon(), self)
+        self.tray.action_requested.connect(self.handle_action)
+        self.tray.show_requested.connect(self.show_from_tray)
+        self.tray.quit_requested.connect(self.quit_app)
+        self.tray.toggle_requested.connect(self._toggle_from_tray)
+        self.osd = Osd()
+        # Importar una copia de seguridad: se aplica con el audio ya parado,
+        # justo antes de reiniciar (ver korvex.app.main)
+        self.pending_import: Optional[dict] = None
         self.shortcuts = GlobalShortcuts(self)
         self.shortcuts.triggered.connect(self.handle_action)
         self._shortcut_channels: Optional[Dict[str, str]] = None
@@ -76,7 +91,7 @@ class MainWindow(QMainWindow):
         self.updater.checked.connect(self._on_update_checked)
         self.updater.install_finished.connect(self._on_install_finished)
         self._restart_after_quit = False
-        self.settings_page = SettingsPage(QSystemTrayIcon.isSystemTrayAvailable(),
+        self.settings_page = SettingsPage(TrayController.available(),
                                           self.worker._volume_cap(),
                                           self.shortcuts.available())
         self.settings_page.prefs_changed.connect(self._update_tray)
@@ -84,6 +99,8 @@ class MainWindow(QMainWindow):
         self.settings_page.shortcuts_toggled.connect(self._on_shortcuts_toggled)
         self.settings_page.check_updates_requested.connect(self.updater.check)
         self.settings_page.ducking_changed.connect(self.worker.set_ducking)
+        self.settings_page.auto_assign_changed.connect(self.worker.set_auto_assign)
+        self.settings_page.import_requested.connect(self.import_config)
         self.mic_page = MicPage()
         self.mic_page.mic_changed.connect(self.worker.set_mic)
         self.stack.addWidget(self.channels_page)
@@ -103,6 +120,9 @@ class MainWindow(QMainWindow):
         self.worker.peaks_updated.connect(self.mic_page.on_peaks_updated)
         self.worker.state_updated.connect(self._sync_shortcuts)
         self.channel_action_requested.connect(self.worker.channel_action)
+        self.mic_mute_requested.connect(self.worker.toggle_mic_mute)
+        self.worker.action_feedback.connect(self._on_action_feedback)
+        self.worker.state_updated.connect(self.tray.update_state)
         self.worker.peaks_updated.connect(self.channels_page.on_peaks_updated)
         self.worker.peaks_updated.connect(self.apps_page.on_peaks_updated)
 
@@ -133,23 +153,29 @@ class MainWindow(QMainWindow):
         self._update_timer.timeout.connect(self._auto_check_updates)
         self._update_timer.start()
 
-    # ---------------- Acciones (atajos globales y --action) ----------------
+    # ---------------- Acciones (atajos globales, --action y bandeja) ----------------
     @pyqtSlot(str)
     def handle_action(self, spec: str):
-        """"mute:Gaming", "up:Gaming", "down:Gaming", "mute:*" o "show"."""
-        spec = (spec or "").strip()
-        if spec == "show":
+        """Ver korvex.actions para la lista de órdenes."""
+        act = parse_action(spec)
+        if act is None:
+            log("ACTION", f"acción no válida: {spec!r}"); return
+        if act.kind == "show":
             if self.isVisible() and not self.isMinimized() and self.isActiveWindow():
                 if self.tray_active(): self.hide()
                 else: self.showMinimized()
             else:
                 self.show_from_tray()
-            return
-        act, _, ch = spec.partition(":")
-        if act in ("mute", "up", "down") and ch:
-            self.channel_action_requested.emit(act, ch)
+        elif act.kind == "mic_mute":
+            self.mic_mute_requested.emit()
         else:
-            log("ACTION", f"acción no válida: {spec!r}")
+            self.channel_action_requested.emit(act.kind, act.channel,
+                                               -1 if act.value is None else act.value)
+
+    def _on_action_feedback(self, info: dict):
+        """Aviso en pantalla tras un atajo (solo si está activado en Ajustes)."""
+        if load_ui_prefs()["osd_enabled"]:
+            self.osd.show(info)
 
     def _on_shortcuts_toggled(self, on: bool):
         self._shortcuts_on = on
@@ -166,7 +192,8 @@ class MainWindow(QMainWindow):
         if chans == self._shortcut_channels: return
         self._shortcut_channels = chans
         actions = {"show": "Mostrar u ocultar KORVEX",
-                   "mute:*": "Mutear / desmutear todos los canales"}
+                   "mute:*": "Mutear / desmutear todos los canales",
+                   "mic:mute": "Micrófono: mutear / desmutear"}
         for sn in state.channel_order:
             name = chans.get(sn)
             if not name: continue
@@ -204,31 +231,32 @@ class MainWindow(QMainWindow):
         if ok: QTimer.singleShot(1200, self.restart_app)
 
     def restart_app(self):
-        """Tras instalar una versión nueva: cerrar limpio y arrancar la nueva."""
+        """Cerrar limpio y volver a arrancar (tras actualizar o importar ajustes)."""
         self._restart_after_quit = True
         self.quit_app()
 
+    # ---------------- Copia de seguridad ----------------
+    def import_config(self, data: dict):
+        """Ajustes importados: se aplican al reiniciar, con el audio ya parado
+        (si se escribieran ahora, el hilo de audio los machacaría al guardar)."""
+        self.pending_import = data
+        log("BACKUP", "ajustes importados: reiniciando para aplicarlos")
+        self.restart_app()
+
     # ---------------- Bandeja del sistema (opcional) ----------------
     def _update_tray(self):
-        """El icono de bandeja solo aparece si alguna opción de segundo plano
-        está activa: sin ellas la app se comporta exactamente como antes."""
+        """El icono de la bandeja solo aparece si alguna opción que lo usa
+        está activa (todas vienen desactivadas de fábrica)."""
         prefs = load_ui_prefs()
-        want = QSystemTrayIcon.isSystemTrayAvailable() and \
-            (prefs["tray_on_close"] or prefs["start_minimized"])
-        if want and self._tray is None:
-            self._tray = QSystemTrayIcon(self._app_icon if not self._app_icon.isNull()
-                                         else self.windowIcon(), self)
-            self._tray.setToolTip(APP_NAME)
-            menu = QMenu(self)
-            menu.addAction("Mostrar KORVEX Audio Console", self.show_from_tray)
-            menu.addSeparator()
-            menu.addAction("Salir", self.quit_app)
-            self._tray.setContextMenu(menu)
-            self._tray.activated.connect(self._on_tray_activated)
-            self._tray.show()
-        elif not want and self._tray is not None:
-            self._tray.hide(); self._tray.deleteLater(); self._tray = None
-            if not self.isVisible(): self.show_from_tray()
+        want = prefs["tray_icon"] or prefs["tray_on_close"] or prefs["start_minimized"]
+        was = self.tray_active()
+        self.tray.set_enabled(want)
+        if was and not want and not self.isVisible():
+            self.show_from_tray()
+
+    def _toggle_from_tray(self):
+        if self.isVisible() and not self.isMinimized(): self.hide()
+        else: self.show_from_tray()
 
     def _sync_meters(self):
         """Solo se leen los vúmetros que se ven: los de canales en el
@@ -254,12 +282,7 @@ class MainWindow(QMainWindow):
         if event.type() == event.Type.WindowStateChange: self._sync_meters()
 
     def tray_active(self) -> bool:
-        return self._tray is not None and self._tray.isVisible()
-
-    def _on_tray_activated(self, reason):
-        if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            if self.isVisible() and not self.isMinimized(): self.hide()
-            else: self.show_from_tray()
+        return self.tray.visible()
 
     def show_from_tray(self):
         self.showNormal(); self.raise_(); self.activateWindow()
@@ -282,12 +305,11 @@ class MainWindow(QMainWindow):
             event.ignore(); self.hide()
             if not self._tray_hint_shown:
                 self._tray_hint_shown = True
-                self._tray.showMessage(APP_NAME, "Sigue funcionando en la bandeja del sistema. "
-                                       "Para cerrarlo del todo: clic derecho → Salir.",
-                                       QSystemTrayIcon.MessageIcon.Information, 4000)
+                self.tray.show_message(APP_NAME, "Sigue funcionando en la bandeja del sistema. "
+                                       "Para cerrarlo del todo: clic derecho → Salir.")
             return
         self.hide()
-        if self._tray is not None: self._tray.hide()
+        self.tray.set_enabled(False)
         self.shutdown_audio()
         event.accept()
         # quitOnLastWindowClosed está desactivado (ver main): se sale aquí

@@ -3,6 +3,47 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.7.0] — 2026-12-08 · Bandeja, atajos del micro, juegos a su canal y copia de seguridad
+
+Todo lo nuevo viene **desactivado**: actívalo en **Ajustes** si lo quieres.
+
+#### Novedades
+
+- **Control rápido desde la bandeja.** Nueva opción en *Ajustes → Segundo plano*: «Mostrar el icono en la bandeja». Su menú (clic derecho) permite, sin abrir la ventana:
+  - silenciar o activar cada canal; marcado significa que suena;
+  - «Silenciar todo» / «Activar todo el sonido»;
+  - silenciar el micrófono: KORVEX Mic si lo tienes activado y, si no, el micrófono del sistema;
+  - mostrar la ventana o salir.
+
+  Al pasar el ratón por el icono se ve el volumen de cada canal. Si ya usabas la bandeja («seguir funcionando al cerrar» o «iniciar minimizado»), tu icono tiene ahora este menú.
+- **Atajo para mutear el micrófono.** Nueva acción «Micrófono: mutear / desmutear» en los atajos globales de KDE (*Preferencias del sistema → Atajos → KORVEX Audio Console*). Funciona con KORVEX Mic y también con el micrófono normal del sistema.
+- **Aviso en pantalla al usar un atajo.** Opción en *Ajustes → Atajos de teclado*. Muestra, por ejemplo, «Gaming 45 %», «Discord: silenciado» o «Micrófono silenciado»:
+  - En KDE Plasma usa su propio aviso de volumen, el mismo que al cambiar el volumen del sistema.
+  - En otros escritorios, una ventanita de KORVEX abajo en el centro.
+- **Nuevas órdenes para Stream Deck, macros o atajos de cualquier escritorio:**
+  - `korvex-audio-console --action set:Gaming:50` pone un canal a un volumen exacto (0-100);
+  - `korvex-audio-console --action mic:mute` mutea o desmutea el micrófono.
+
+  La lista completa de órdenes está ahora en *Ajustes → Atajos de teclado*.
+- **Juegos nuevos a su canal.** Nueva tarjeta en Ajustes: «Enviar los juegos nuevos a [canal]». Cuando abras un juego de Steam, Epic, GOG, Heroic o Lutris que KORVEX aún no conoce, va directamente a ese canal. La asignación se guarda, y puedes cambiarla en *Aplicaciones* como cualquier otra. Solo afecta a juegos que KORVEX reconoce por su tienda: las demás apps no se tocan. Si renombras el canal elegido, la opción lo sigue; si lo borras, se desactiva.
+- **Copia de seguridad de los ajustes.** Nueva tarjeta en Ajustes con «Exportar ajustes…» e «Importar ajustes…»:
+  - Guarda en un archivo tus canales, asignaciones de apps, salidas, micrófono, ducking y preferencias.
+  - Al importar, primero se muestra un resumen de la copia (fecha, canales y apps asignadas) y se pide confirmación.
+  - Tus ajustes actuales se guardan aparte por si acaso, y KORVEX se reinicia para aplicar los importados.
+  - Se comprueba que el archivo sea de verdad una copia de KORVEX y que no sea de una versión más nueva.
+
+#### Mejoras
+
+- **Reinicio desde el código fuente.** Reiniciar KORVEX (tras importar ajustes) ahora funciona también ejecutándolo desde el código, no solo con la versión instalada.
+- **Pruebas automáticas:** 21 nuevas, para las órdenes de los atajos, la copia de seguridad, la asignación automática, el aviso en pantalla, la bandeja y el reinicio. En total son 130.
+- **Documentación:** el README y la guía de arquitectura incluyen las funciones nuevas y cómo añadir órdenes para atajos.
+
+#### Pendiente
+
+- La **reducción de ruido** del micrófono no entra en esta versión. El filtro de puerta de ruido que trae PipeWire 1.6.2 no funciona: tiene un fallo que lo deja siempre cerrado. Llegará en una próxima versión usando otro filtro.
+
+Tus canales, asignaciones y ajustes se mantienen.
+
 ## [1.6.0] — 2026-12-08 · Pantalla de carga y código reorganizado
 
 #### Novedades

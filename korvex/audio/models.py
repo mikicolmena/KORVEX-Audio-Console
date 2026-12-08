@@ -32,6 +32,7 @@ class AppState:
     sources: List[Dict[str, str]] = field(default_factory=list)   # micros físicos
     mic: dict = field(default_factory=dict)          # ver AudioWorker._mic_cfg
     ducking: dict = field(default_factory=dict)      # ver AudioWorker._duck_cfg
+    auto_assign: dict = field(default_factory=dict)  # ver AudioWorker._auto_assign_cfg
     fx_supported: bool = False                       # filtros (EQ/micro) disponibles
     pitch_supported: bool = False                    # plugin rubberband instalado
     processes: List[ProcessInfo] = field(default_factory=list)
