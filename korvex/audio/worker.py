@@ -10,7 +10,7 @@ from pulsectl import PulseError
 
 from korvex.apps.identity import pick_principal_stream
 from korvex.apps.resolver import AppResolver
-from korvex.audio.filters import FilterProcess, rubberband_available
+from korvex.audio.filters import FilterProcess, noise_gate_available, rubberband_available
 from korvex.audio.loopback import LoopbackProcess
 from korvex.audio.models import AppState, ChannelInfo, ProcessInfo
 from korvex.audio.peaks import PeakReader
@@ -455,6 +455,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         state.ducking = self._duck_cfg()
         state.fx_supported = self._fx_supported()
         state.pitch_supported = rubberband_available()
+        state.noise_supported = noise_gate_available()
         # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
         # sin pasar por su canal (sin su volumen) hasta devolverlo a System.

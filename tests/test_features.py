@@ -58,3 +58,25 @@ def test_tray_menu(qapp):
     musica.trigger()
     assert got == ["mute:korvex_ch_musica"]
     t.set_enabled(False)
+
+
+def test_noise_reduction_off_by_default(worker):
+    cfg = worker._mic_cfg()
+    assert cfg["noise_enabled"] is False and cfg["noise_level"] == 5
+    worker.config["mic"] = {"noise_enabled": True, "noise_level": 50}
+    assert worker._mic_cfg()["noise_level"] == 10
+
+
+def test_mic_page_noise_controls(qapp):
+    from tests.test_ui import sample_state
+    from korvex.ui.pages.mic import MicPage
+    st = sample_state()
+    page = MicPage()
+    st.noise_supported = False
+    page.on_state_updated(st)
+    assert not page.chk_noise.isEnabled() and not page.lbl_noise.isHidden()
+    st.noise_supported = True
+    st.mic["noise_enabled"] = True; st.mic["noise_level"] = 7
+    page.on_state_updated(st)
+    assert page.chk_noise.isChecked() and page.noise_level.value() == 7
+    assert page.lbl_noise.isHidden()

@@ -35,6 +35,7 @@ class AppState:
     auto_assign: dict = field(default_factory=dict)  # ver AudioWorker._auto_assign_cfg
     fx_supported: bool = False                       # filtros (EQ/micro) disponibles
     pitch_supported: bool = False                    # plugin rubberband instalado
+    noise_supported: bool = False                    # puerta de ruido (swh-plugins) instalada
     processes: List[ProcessInfo] = field(default_factory=list)
     physical_sinks: List[Dict[str, str]] = field(default_factory=list)
     current_output_sink: str = ""        # salida que suena AHORA

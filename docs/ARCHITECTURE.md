@@ -20,7 +20,7 @@ korvex/
 │   ├── worker.py            AudioWorker: arranque, parada, sondeo, reconexión
 │   ├── worker_*.py          una parte del motor por archivo (mixins, ver abajo)
 │   ├── models.py            AppState / ChannelInfo / ProcessInfo (motor -> interfaz)
-│   ├── filters.py           filtros de PipeWire (ecualizador, cambio de tono)
+│   ├── filters.py           filtros de PipeWire (reducción de ruido, ecualizador, tono)
 │   ├── loopback.py          enlaces con retardo (pw-loopback)
 │   ├── peaks.py             vúmetros (parec)
 │   ├── tools.py             herramientas disponibles (pactl, parec…)

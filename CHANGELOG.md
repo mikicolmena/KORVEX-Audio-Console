@@ -3,6 +3,35 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.8.0] — 2026-12-08 · Reducción de ruido del micrófono
+
+#### Novedades
+
+- **Reducción de ruido del micrófono.** Nueva tarjeta en la página **Micrófono**: «Reducir el ruido de fondo». Viene **desactivada**: actívala si la quieres. Cuando está activada, KORVEX Mic:
+  - **silencia el micro mientras no hablas**: teclado, ventilador, ruido de la calle, la tele de fondo… La «puerta» solo escucha la banda de la voz para decidir si estás hablando, se abre al instante cuando hablas y se cierra suavemente al callarte;
+  - **quita los zumbidos y golpes graves**, como un golpe en la mesa o el zumbido de la corriente.
+- **Intensidad ajustable de 1 a 10.** En 1 solo silencia el ruido muy bajo; en 10 hay que hablar claro para que se abra. Si te corta el principio de las frases, bájala; si aún se cuela ruido, súbela. Los cambios se aplican al momento, sin cortes de sonido.
+- Funciona junto con el ecualizador de voz y el cambio de tono. En el procesado va primero: limpia el ruido antes de ecualizar.
+
+#### Mejoras
+
+- **Paquete nuevo que se instala solo.** El `.deb` recomienda ahora `swh-plugins`, una colección de filtros de audio de los repositorios oficiales de Ubuntu/Debian, de donde sale la puerta de ruido. `apt` lo instala automáticamente junto con KORVEX, también al actualizar desde la app, igual que `rubberband-ladspa` para el cambio de voz. Si por lo que sea faltara, la tarjeta lo avisa y explica cómo instalarlo.
+- **Pruebas automáticas:** 4 nuevas, para la configuración de la puerta, el cambio de intensidad en directo, que venga desactivada de fábrica y la página del micro. En total son 134.
+- **README y guía de arquitectura** actualizados.
+
+#### Por qué no se usa el filtro propio de PipeWire
+
+PipeWire trae su propia puerta de ruido, pero en la versión 1.6 tiene un fallo: uno de sus controles queda fijado a 0 y la puerta no se abre nunca, así que el micro sonaría mudo. Por eso KORVEX usa la de swh-plugins.
+
+#### Cómo se ha comprobado
+
+En un sistema de audio de pruebas, separado del real:
+- con intensidad 5, un sonido de fondo a −50 dB sale en silencio y la voz a −16 dB pasa intacta;
+- con intensidad 10, un sonido medio a −30 dB queda cortado; con intensidad 5, ese mismo sonido pasa;
+- el cambio de intensidad se aplica en directo, sin cortes.
+
+Tus canales, asignaciones y ajustes se mantienen.
+
 ## [1.7.0] — 2026-12-08 · Bandeja, atajos del micro, juegos a su canal y copia de seguridad
 
 Todo lo nuevo viene **desactivado**: actívalo en **Ajustes** si lo quieres.

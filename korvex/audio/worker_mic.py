@@ -6,7 +6,9 @@ from typing import List
 import pulsectl
 from PyQt6.QtCore import pyqtSlot
 
-from korvex.audio.filters import FilterProcess, clean_eq, rubberband_available
+from korvex.audio.filters import (
+    NOISE_MAX, FilterProcess, clean_eq, noise_gate_available, rubberband_available,
+)
 from korvex.audio.util import is_index_error
 from korvex.log import log, log_once
 
@@ -27,7 +29,10 @@ class MicMixin:
         return {"enabled": bool(m.get("enabled")), "source": str(m.get("source") or ""),
                 "desc": str(m.get("desc") or ""), "volume": num("volume", 100, 0, 100),
                 "mute": bool(m.get("mute")), "eq": clean_eq(m.get("eq")),
-                "pitch": pitch, "monitor": bool(m.get("monitor"))}
+                "pitch": pitch, "monitor": bool(m.get("monitor")),
+                # Reducción de ruido (desactivada de fábrica): intensidad 1-10
+                "noise_enabled": bool(m.get("noise_enabled")),
+                "noise_level": num("noise_level", 5, 1, NOISE_MAX)}
 
     def _physical_sources(self, sources) -> List[dict]:
         res = []
@@ -58,9 +63,10 @@ class MicMixin:
             self._stop_peak_reader("mic")
             return
         pitch = cfg["pitch"] if rubberband_available() else 0.0
+        noise = cfg["noise_level"] if cfg["noise_enabled"] and noise_gate_available() else 0
         new = FilterProcess("mic", target, False,
                             {"node.name": self.MIC_SOURCE, "media.class": "Audio/Source",
-                             "node.description": "KORVEX Mic"}, 1, cfg["eq"], pitch)
+                             "node.description": "KORVEX Mic"}, 1, cfg["eq"], pitch, noise)
         if fx is None or fx.structure() != new.structure() or \
                 (not fx.alive() and now - fx.started_at > 5.0):
             if fx: fx.stop()
@@ -69,8 +75,8 @@ class MicMixin:
                 self._mic_set_at = 0.0
                 log("MIC", f"KORVEX Mic desde '{target}'")
             return
-        elif fx.eq != cfg["eq"] or abs(fx.pitch - pitch) >= 0.05:
-            if not fx.set_params(cfg["eq"], pitch):
+        elif fx.eq != cfg["eq"] or abs(fx.pitch - pitch) >= 0.05 or fx.noise != noise:
+            if not fx.set_params(cfg["eq"], pitch, noise):
                 fx.stop(); self._fx.pop("mic", None)   # se recrea en el siguiente sondeo
                 return
         src = by_name.get(self.MIC_SOURCE)
@@ -142,7 +148,8 @@ class MicMixin:
         if not self._try_lock(timeout=2.0): return
         try:
             m = self.config.setdefault("mic", {})
-            for k in ("enabled", "source", "desc", "volume", "mute", "eq", "pitch", "monitor"):
+            for k in ("enabled", "source", "desc", "volume", "mute", "eq", "pitch", "monitor",
+                      "noise_enabled", "noise_level"):
                 if k in changes: m[k] = changes[k]
             if "source" in changes:
                 so = next((x for x in self.pulse.source_list() if x.name == changes["source"]), None)

@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from korvex.audio.filters import EQ_MAX_DB
+from korvex.audio.filters import EQ_MAX_DB, NOISE_MAX
 from korvex.ui.dialogs import EqDialog
 from korvex.ui.widgets import LabeledSlider, PeakMeter, no_wheel
 
@@ -60,6 +60,25 @@ class MicPage(QWidget):
         self.lbl_status.setWordWrap(True); self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
         cl.addWidget(self.lbl_status)
         l.addWidget(card)
+
+        # ---- Reducción de ruido (va antes del ecualizador en el filtro) ----
+        self.noise_card, nl = self._card("Reducción de ruido")
+        h = QLabel("Silencia el micro mientras no hablas (teclado, ventilador, ruido de la "
+                   "calle) y quita los zumbidos graves. Si te corta el principio de las "
+                   "frases, baja la intensidad; si aún se cuela ruido, súbela.")
+        h.setObjectName("SettingHint"); h.setWordWrap(True); nl.addWidget(h)
+        self.chk_noise = QCheckBox("Reducir el ruido de fondo")
+        self.chk_noise.toggled.connect(lambda on: self.mic_changed.emit({"noise_enabled": on}))
+        nl.addWidget(self.chk_noise)
+        self.noise_level = LabeledSlider("Intensidad", 1, NOISE_MAX, 1, "", live=True)
+        self.noise_level.committed.connect(lambda v: self.mic_changed.emit({"noise_level": v}))
+        nl.addWidget(self.noise_level)
+        self.lbl_noise = QLabel("Para reducir el ruido hace falta el paquete swh-plugins, que se "
+                                "instala junto con KORVEX. Si no lo tienes: "
+                                "sudo apt install swh-plugins")
+        self.lbl_noise.setObjectName("SettingHint"); self.lbl_noise.setWordWrap(True)
+        nl.addWidget(self.lbl_noise)
+        l.addWidget(self.noise_card)
 
         # ---- Ecualizador de voz ----
         self.eq_card, el = self._card("Ecualizador de voz")
@@ -136,7 +155,7 @@ class MicPage(QWidget):
         enabled = bool(m.get("enabled"))
         self._set_checked(self.chk_enable, enabled)
         self.chk_enable.setEnabled(state.fx_supported)
-        for w in (self.box, self.eq_card, self.pitch_card, self.mon_card):
+        for w in (self.box, self.noise_card, self.eq_card, self.pitch_card, self.mon_card):
             w.setVisible(enabled and state.fx_supported)
         if not state.fx_supported:
             self.lbl_status.setText("Necesita PipeWire (con pw-cli) para procesar el micro.")
@@ -171,6 +190,12 @@ class MicPage(QWidget):
             for s, g in zip(self.eq, eq): s.set_value(g)
             self._select_preset(eq)
         self.pitch.set_value(m.get("pitch", 0))
+        noise_on = bool(m.get("noise_enabled"))
+        self._set_checked(self.chk_noise, noise_on)
+        self.chk_noise.setEnabled(state.noise_supported)
+        self.noise_level.set_value(m.get("noise_level", 5))
+        self.noise_level.setEnabled(state.noise_supported and noise_on)
+        self.lbl_noise.setVisible(not state.noise_supported)
         self.pitch.setEnabled(state.pitch_supported)
         self.lbl_pitch.setVisible(not state.pitch_supported)
         self._set_checked(self.chk_monitor, bool(m.get("monitor")))

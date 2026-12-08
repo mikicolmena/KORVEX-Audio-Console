@@ -1,4 +1,4 @@
-"""Filtros de PipeWire (filter-chain): ecualizador y cambio de tono."""
+"""Filtros de PipeWire (filter-chain): reducción de ruido, ecualizador y cambio de tono."""
 
 import json, os, signal, subprocess, time
 from typing import List, Optional
@@ -17,14 +17,40 @@ def ladspa_dirs() -> List[str]:
     return dirs + ["/usr/lib/ladspa", "/usr/lib/x86_64-linux-gnu/ladspa",
                    "/usr/lib64/ladspa", "/usr/local/lib/ladspa"]
 
-_rubberband_cache = [0.0, False]
+_plugin_cache: dict = {}     # archivo -> (cuándo se miró, ¿está?)
+
+
+def ladspa_available(filename: str) -> bool:
+    """¿Está instalado ese plugin LADSPA? Se vuelve a mirar cada 30 s, por si
+    se instala con la app abierta."""
+    when, ok = _plugin_cache.get(filename, (0.0, False))
+    if time.time() - when > 30:
+        ok = any(os.path.isfile(os.path.join(d, filename)) for d in ladspa_dirs())
+        _plugin_cache[filename] = (time.time(), ok)
+    return ok
+
+
 def rubberband_available() -> bool:
-    """Plugin del cambio de tono (paquete rubberband-ladspa). Se vuelve a
-    mirar cada 30 s, por si se instala con la app abierta."""
-    if time.time() - _rubberband_cache[0] > 30:
-        _rubberband_cache[:] = [time.time(), any(
-            os.path.isfile(os.path.join(d, "ladspa-rubberband.so")) for d in ladspa_dirs())]
-    return _rubberband_cache[1]
+    """Plugin del cambio de tono (paquete rubberband-ladspa)."""
+    return ladspa_available("ladspa-rubberband.so")
+
+
+def noise_gate_available() -> bool:
+    """Puerta de ruido de swh-plugins (dependencia recomendada del .deb).
+    La `noisegate` propia de PipeWire no sirve: en PipeWire 1.6 su control
+    «Level» queda fijado a 0 y la puerta no se abre nunca."""
+    return ladspa_available("gate_1410.so")
+
+
+NOISE_MAX = 10
+GATE_OUTPUT_SELECT = "Output select (-1 = key listen, 0 = gate, 1 = bypass)"
+
+
+def noise_gate_threshold_db(level: float) -> float:
+    """Intensidad 1-10 -> umbral de la puerta de ruido: 1 = -60 dB (solo
+    silencia el ruido muy bajo) ... 10 = -24 dB (hay que hablar claro)."""
+    level = max(1.0, min(float(NOISE_MAX), float(level)))
+    return -64.0 + 4.0 * level
 
 def eq_is_flat(eq) -> bool:
     return not eq or all(abs(float(g)) < 0.05 for g in eq)
@@ -43,7 +69,9 @@ class FilterProcess:
     PREFIX = "korvex_fx_"
 
     def __init__(self, name: str, capture_target: str, capture_is_sink: bool,
-                 playback: dict, channels: int, eq, pitch: float = 0.0):
+                 playback: dict, channels: int, eq, pitch: float = 0.0,
+                 noise: float = 0.0):
+        """noise: intensidad de la reducción de ruido (0 = desactivada, 1-10)."""
         self.name = name
         self.node_in = f"{self.PREFIX}{name}_in"
         self.capture_target, self.capture_is_sink = capture_target, capture_is_sink
@@ -52,6 +80,7 @@ class FilterProcess:
         self.channels = channels
         self.eq = clean_eq(eq)
         self.pitch = float(pitch or 0.0)
+        self.noise = max(0.0, min(float(NOISE_MAX), float(noise or 0.0)))
         self.proc: Optional[subprocess.Popen] = None
         self.started_at = 0.0
         self._node_id: Optional[int] = None
@@ -63,7 +92,7 @@ class FilterProcess:
     def structure(self) -> tuple:
         """Lo que obliga a reiniciar el proceso si cambia (el resto va en directo)."""
         return (self.capture_target, self.capture_is_sink, tuple(sorted(self.playback.items())),
-                self.channels, abs(self.pitch) >= 0.05)
+                self.channels, abs(self.pitch) >= 0.05, self.noise > 0)
 
     def _q(self, v) -> str:
         return '"' + str(v).replace("\\", "").replace('"', "") + '"'
@@ -71,10 +100,26 @@ class FilterProcess:
     def _conf(self) -> str:
         nodes, links = [], []
         prev = None
+        if self.noise > 0:
+            # Reducción de ruido, antes del ecualizador:
+            # 1) quitar graves de fondo (zumbido, golpes en la mesa)
+            nodes.append('{ type = builtin name = hp label = bq_highpass '
+                         'control = { "Freq" = 90.0 "Q" = 0.7 } }')
+            # 2) puerta de ruido (swh-plugins): silencio mientras no hablas. El
+            #    detector solo escucha la banda de la voz (80 Hz-8 kHz)
+            nodes.append('{ type = ladspa name = gate plugin = gate_1410 label = gate control = { '
+                         '"LF key filter (Hz)" = 80.0 "HF key filter (Hz)" = 8000.0 '
+                         f'"Threshold (dB)" = {noise_gate_threshold_db(self.noise)} '
+                         '"Attack (ms)" = 2.0 "Hold (ms)" = 250.0 "Decay (ms)" = 150.0 '
+                         f'"Range (dB)" = -90.0 "{GATE_OUTPUT_SELECT}" = 0 }} }}')
+            links.append('{ output = "hp:Out" input = "gate:Input" }')
+            prev = "gate"
         for (band, label, freq, q), gain in zip(EQ_BANDS, self.eq):
             nodes.append(f'{{ type = builtin name = {band} label = {label} '
                          f'control = {{ "Freq" = {freq} "Q" = {q} "Gain" = {gain} }} }}')
-            if prev: links.append(f'{{ output = "{prev}:Out" input = "{band}:In" }}')
+            if prev:
+                out = "gate:Output" if prev == "gate" else f"{prev}:Out"
+                links.append(f'{{ output = "{out}" input = "{band}:In" }}')
             prev = band
         if abs(self.pitch) >= 0.05:
             nodes.append('{ type = ladspa name = pitch plugin = ladspa-rubberband '
@@ -155,22 +200,26 @@ context.modules = [
             log_once("FX", f"pw-dump: {e}")
         return self._node_id
 
-    def set_params(self, eq, pitch: float) -> bool:
+    def set_params(self, eq, pitch: float, noise: Optional[float] = None) -> bool:
         """Cambia los mandos en directo. False si hace falta reiniciar
-        (p. ej. activar/quitar el cambio de tono)."""
+        (p. ej. activar/quitar el cambio de tono o la reducción de ruido)."""
         eq = clean_eq(eq); pitch = float(pitch or 0.0)
+        noise = self.noise if noise is None else max(0.0, min(float(NOISE_MAX), float(noise)))
         if (abs(pitch) >= 0.05) != (abs(self.pitch) >= 0.05): return False
+        if (noise > 0) != (self.noise > 0): return False
         nid = self._find_node()
         if nid is None: return False
         params = " ".join(f'"{band}:Gain" {g}' for (band, *_), g in zip(EQ_BANDS, eq))
         if abs(pitch) >= 0.05: params += f' "pitch:Semitones" {pitch}'
+        if noise > 0:
+            params += f' "gate:Threshold (dB)" {noise_gate_threshold_db(noise)}'
         try:
             r = subprocess.run(["pw-cli", "s", str(nid), "Props", f"{{ params = [ {params} ] }}"],
                                capture_output=True, text=True, timeout=3)
             if r.returncode != 0: return False
         except Exception:
             return False
-        self.eq, self.pitch = eq, pitch
+        self.eq, self.pitch, self.noise = eq, pitch, noise
         return True
 
     @classmethod

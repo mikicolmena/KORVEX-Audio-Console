@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.7.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.8.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -51,6 +51,7 @@ sin tocar la configuración de audio de tu sistema.
 
 ### 🎙️ Micrófono
 - **KORVEX Mic**: tu micro como micrófono virtual para Discord, OBS…
+- **Reducción de ruido**: silencia el teclado, el ventilador o la calle mientras no hablas, con intensidad ajustable
 - **Ecualizador de voz** con estilos (voz de radio, más clara, más grave)
 - **Cambio de voz**: sube o baja el tono (con `rubberband-ladspa`)
 - **Oírte** por tus auriculares para comprobar cómo suenas
@@ -228,7 +229,7 @@ El mezclador solo funciona mientras KORVEX está abierto: al cerrarlo, las apps 
 <details>
 <summary><b>¿Cómo uso KORVEX Mic en Discord u OBS?</b></summary>
 <br>
-Actívalo en <b>🎙️ Micrófono</b> y elige tu micro real. Después, en Discord (Ajustes → Voz y vídeo → Dispositivo de entrada) o en OBS (Captura de entrada de audio) elige <b>KORVEX Mic</b>. El ecualizador y el cambio de voz se aplican al momento. Para cambiar el tono hace falta el paquete <code>rubberband-ladspa</code> (el .deb lo instala solo).
+Actívalo en <b>🎙️ Micrófono</b> y elige tu micro real. Después, en Discord (Ajustes → Voz y vídeo → Dispositivo de entrada) o en OBS (Captura de entrada de audio) elige <b>KORVEX Mic</b>. La reducción de ruido, el ecualizador y el cambio de voz se aplican al momento. Usan los paquetes <code>swh-plugins</code> y <code>rubberband-ladspa</code>, que el .deb instala solo.
 </details>
 
 <details>
