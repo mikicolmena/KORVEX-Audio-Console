@@ -1,4 +1,5 @@
-"""Página Micrófono: KORVEX Mic con ecualizador, cambio de voz y monitor."""
+"""Página Micrófono: KORVEX Mic con reducción de ruido, cambio de voz y monitor
+(su ecualizador está en la página Ecualizador)."""
 
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
@@ -6,9 +7,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from korvex.audio.filters import EQ_MAX_DB, NOISE_MAX
-from korvex.i18n import N_, tr
-from korvex.ui.dialogs import EqDialog
+from korvex.audio.filters import NOISE_MAX, eq_is_flat
+from korvex.i18n import tr
 from korvex.ui.widgets import LabeledSlider, PeakMeter, no_wheel
 
 
@@ -16,8 +16,7 @@ class MicPage(QWidget):
     """Micrófono: KORVEX lo pasa por un ecualizador (y, si quieres, un cambio
     de tono) y lo ofrece como «KORVEX Mic» para Discord, OBS, etc."""
     mic_changed = pyqtSignal(dict)
-    PRESETS = ((N_("Plano"), [0, 0, 0]), (N_("Voz de radio"), [5, -2, 3]),
-               (N_("Más clara"), [-3, 2, 5]), (N_("Más grave"), [6, 0, -3]))
+    open_equalizer = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -81,21 +80,15 @@ class MicPage(QWidget):
         nl.addWidget(self.lbl_noise)
         l.addWidget(self.noise_card)
 
-        # ---- Ecualizador de voz ----
+        # ---- Ecualizador de voz (en la página Ecualizador) ----
         self.eq_card, el = self._card(tr("Ecualizador de voz"))
-        prow = QHBoxLayout(); prow.setSpacing(12)
-        lp = QLabel(tr("Estilo")); lp.setObjectName("SettingHint"); lp.setFixedWidth(70)
-        self.presets = no_wheel(QComboBox()); self.presets.setFixedWidth(220)
-        for name, _eq in self.PRESETS: self.presets.addItem(tr(name))
-        self.presets.addItem(tr("Personalizado"))
-        self.presets.activated.connect(self._on_preset)
-        prow.addWidget(lp); prow.addWidget(self.presets); prow.addStretch()
-        el.addLayout(prow)
-        self.eq = []
-        for name in EqDialog.BAND_NAMES:
-            ls = LabeledSlider(tr(name), -EQ_MAX_DB, EQ_MAX_DB, 1, "dB", live=True, signed=True)
-            ls.committed.connect(lambda _v: self._emit_eq())
-            el.addWidget(ls); self.eq.append(ls)
+        self.lbl_eq = QLabel(""); self.lbl_eq.setObjectName("SettingHint")
+        self.lbl_eq.setWordWrap(True); el.addWidget(self.lbl_eq)
+        erow = QHBoxLayout()
+        self.btn_eq = QPushButton(tr("Abrir el ecualizador"))
+        self.btn_eq.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_eq.clicked.connect(self.open_equalizer)
+        erow.addWidget(self.btn_eq); erow.addStretch(); el.addLayout(erow)
         l.addWidget(self.eq_card)
 
         # ---- Cambio de voz ----
@@ -127,23 +120,6 @@ class MicPage(QWidget):
         cl = QVBoxLayout(card); cl.setContentsMargins(24, 20, 24, 20); cl.setSpacing(10)
         lbl = QLabel(title); lbl.setObjectName("SettingLabel"); cl.addWidget(lbl)
         return card, cl
-
-    def _emit_eq(self):
-        vals = [float(s.value()) for s in self.eq]
-        self._select_preset(vals)
-        self.mic_changed.emit({"eq": vals})
-
-    def _on_preset(self, idx):
-        if 0 <= idx < len(self.PRESETS):
-            vals = [float(g) for g in self.PRESETS[idx][1]]
-            for s, g in zip(self.eq, vals): s.set_value(g, force=True)
-            self.mic_changed.emit({"eq": vals})
-
-    def _select_preset(self, vals):
-        idx = next((i for i, (_n, eq) in enumerate(self.PRESETS)
-                    if [float(g) for g in eq] == [float(v) for v in vals]), len(self.PRESETS))
-        if idx != self.presets.currentIndex() and not self.presets.view().isVisible():
-            self.presets.setCurrentIndex(idx)
 
     @staticmethod
     def _set_checked(chk: QCheckBox, on: bool):
@@ -187,10 +163,14 @@ class MicPage(QWidget):
         if self.btn_mute.isChecked() != self._muted:
             self.btn_mute.setChecked(self._muted)
         self.btn_mute.setText("MUTED" if self._muted else "MUTE")
-        eq = m.get("eq") or [0, 0, 0]
-        if not any(s.slider.isSliderDown() for s in self.eq):
-            for s, g in zip(self.eq, eq): s.set_value(g)
-            self._select_preset(eq)
+        pro = m.get("eq_mode") == "pro"
+        eq = (m.get("eq_pro") if pro else m.get("eq")) or []
+        if eq_is_flat(eq):
+            txt = tr("Sin ecualizar. Dale más cuerpo o más claridad a tu voz en la sección "
+                     "Ecualizador.")
+        else:
+            txt = tr("Activo (modo profesional).") if pro else tr("Activo (modo simple).")
+        self.lbl_eq.setText(txt)
         self.pitch.set_value(m.get("pitch", 0))
         noise_on = bool(m.get("noise_enabled"))
         self._set_checked(self.chk_noise, noise_on)

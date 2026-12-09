@@ -9,10 +9,10 @@ from PyQt6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget,
 )
 
-from korvex.audio.filters import eq_is_flat
+from korvex.audio.filters import PRO_FREQS, eq_is_flat
 from korvex.audio.models import ChannelInfo
 from korvex.i18n import tr
-from korvex.ui.dialogs import AddChannelDialog, DeleteConfirmDialog, EqDialog
+from korvex.ui.dialogs import AddChannelDialog, DeleteConfirmDialog
 from korvex.ui.style import BORDER, STRIP_HEADER_H, STRIP_MAX_W, STRIP_MIN_H, STRIP_MIN_W
 from korvex.ui.widgets import PeakMeter
 
@@ -175,10 +175,13 @@ class ChannelStrip(QFrame):
         if self.btn_eq.property("active") != active:
             self.btn_eq.setProperty("active", active)
             self.btn_eq.style().unpolish(self.btn_eq); self.btn_eq.style().polish(self.btn_eq)
+        if len(eq) == len(PRO_FREQS):       # ecualizador profesional
+            names = [f"{f / 1000:g} kHz" if f >= 1000 else f"{int(f)} Hz" for f in PRO_FREQS]
+        else:
+            names = [tr("graves"), tr("medios"), tr("agudos")]
         tip = tr("Ecualizador del canal") + ("" if not active else
               tr(" (activo: {bands})", bands=", ".join(
-                  f"{n} {g:+g} dB" for n, g in
-                  zip((tr("graves"), tr("medios"), tr("agudos")), eq) if g)))
+                  f"{n} {g:+g} dB" for n, g in zip(names, eq) if g)))
         if self.btn_eq.toolTip() != tip: self.btn_eq.setToolTip(tip)
 
     def set_dragging(self, on: bool):
@@ -230,7 +233,7 @@ class ChannelStrip(QFrame):
 class ChannelsPage(QWidget):
     add_channel_requested = pyqtSignal(str)
     reorder_requested = pyqtSignal(list)
-    channel_eq_requested = pyqtSignal(str, list)
+    open_equalizer = pyqtSignal(str)        # botón EQ de una tira: ir al Ecualizador
 
     def __init__(self, worker):
         super().__init__()
@@ -366,7 +369,7 @@ class ChannelsPage(QWidget):
                 strip.mute_toggled.connect(self.worker.toggle_mute)
                 strip.rename_requested.connect(self.worker.rename_channel)
                 strip.delete_requested.connect(self.worker.remove_channel)
-                strip.eq_requested.connect(self._open_eq)
+                strip.eq_requested.connect(self.open_equalizer)
                 if not strip.is_system:
                     strip.drag_handle.installEventFilter(self)
                     self._handles[strip.drag_handle] = sn
@@ -376,14 +379,7 @@ class ChannelsPage(QWidget):
             self._apply_order(ordered)
         for sn in ordered:
             self.strips[sn].update_state(state.channels[sn])
-            self.strips[sn].set_eq_state(state.channels[sn].eq, state.fx_supported)
-
-    def _open_eq(self, sn: str):
-        strip = self.strips.get(sn)
-        if strip is None: return
-        dlg = EqDialog(tr("Ecualizador de «{name}»", name=strip._current_name), strip._eq, self)
-        dlg.eq_changed.connect(lambda eq, sn=sn: self.channel_eq_requested.emit(sn, eq))
-        dlg.exec()
+            self.strips[sn].set_eq_state(state.channels[sn].active_eq(), state.fx_supported)
 
     @pyqtSlot(dict)
     def on_peaks_updated(self, peaks: dict):

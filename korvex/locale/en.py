@@ -69,7 +69,6 @@ EN = {
     "Agudos": "Treble",
     "Ecualizador": "Equalizer",
     "Restablecer": "Reset",
-    "Cerrar": "Close",
     "Confirmar borrado": "Confirm deletion",
     "<b>¿Borrar el canal «{name}»?</b>": "<b>Delete the channel “{name}”?</b>",
     "Todas las aplicaciones asignadas a este canal se moverán a <b>System</b>. "
@@ -144,7 +143,6 @@ EN = {
     "Nuevo nombre:": "New name:",
     "Mezclador de Canales": "Channel Mixer",
     "+ Añadir Canal": "+ Add Channel",
-    "Ecualizador de «{name}»": "“{name}” equalizer",
     "Arrastra para cambiarlo de sitio": "Drag to move it",
     " (activo: {bands})": " (active: {bands})",
     "graves": "bass",
@@ -376,4 +374,61 @@ EN = {
     "Instalación cancelada (no se dio permiso).": "Installation cancelled (permission not granted).",
     "respuesta no válida: {error}": "invalid response: {error}",
     "apt terminó con error {code}.": "apt finished with error {code}.",
+
+    # Página Ecualizador
+    "📊  Ecualizador": "📊  Equalizer",
+    "Hasta ~250 Hz: bombo, bajo, explosiones, cuerpo de la voz.":
+        "Up to ~250 Hz: kick drum, bass, explosions, body of the voice.",
+    "Alrededor de 1 kHz: voces e instrumentos.": "Around 1 kHz: voices and instruments.",
+    "Desde ~5 kHz: brillo, platillos, detalle.": "From ~5 kHz: brightness, cymbals, detail.",
+    "Subgraves: retumbe, explosiones. Se siente más que se oye.":
+        "Sub-bass: rumble, explosions. You feel it more than you hear it.",
+    "Graves: bombo y bajo. Da pegada.": "Bass: kick drum and bass. Adds punch.",
+    "Graves altos: cuerpo. Demasiado suena a retumbe.":
+        "Upper bass: body. Too much sounds boomy.",
+    "Medios graves: calidez. Demasiado suena «a caja» o embarrado.":
+        "Low mids: warmth. Too much sounds boxy or muddy.",
+    "Medios: cuerpo de las voces. Demasiado suena nasal.":
+        "Mids: body of voices. Too much sounds nasal.",
+    "Medios: presencia de voces e instrumentos.": "Mids: presence of voices and instruments.",
+    "Medios altos: se entienden mejor las voces. Demasiado cansa.":
+        "Upper mids: voices are easier to understand. Too much is tiring.",
+    "Presencia: claridad, pasos en los juegos.": "Presence: clarity, footsteps in games.",
+    "Agudos: brillo y las «eses». Demasiado pita.":
+        "Treble: brightness and “s” sounds. Too much is harsh.",
+    "Aire: brillo muy fino, sensación de espacio.":
+        "Air: very fine sparkle, sense of space.",
+    "Más graves": "More bass",
+    "Más agudos": "More treble",
+    "Voces más claras": "Clearer voices",
+    "Modo noche (menos graves)": "Night mode (less bass)",
+    "Música (graves y agudos)": "Music (bass and treble)",
+    "Juegos (pasos y detalles)": "Games (footsteps and details)",
+    "Podcast (clara y limpia)": "Podcast (clear and clean)",
+    "Quitar retumbe": "Remove rumble",
+    "Más presencia": "More presence",
+    "Elige una pista y ajusta cómo suena. El modo simple tiene tres mandos; el profesional, "
+    "diez bandas desde los graves más profundos (31 Hz) hasta los agudos más finos (16 kHz).":
+        "Pick a track and adjust how it sounds. Simple mode has three controls; professional "
+        "mode has ten bands, from the deepest bass (31 Hz) to the finest treble (16 kHz).",
+    "Pista": "Track",
+    "Simple": "Simple",
+    "Profesional": "Professional",
+    "Consejo: pasa el ratón por encima de cada banda para ver qué parte del sonido cambia. "
+    "Mejor bajar lo que sobra que subirlo todo: subir mucho puede saturar.":
+        "Tip: hover over each band to see which part of the sound it changes. It's better to "
+        "cut what's too much than to boost everything: big boosts can distort.",
+    "Profesional: diez bandas, de los graves (izquierda) a los agudos (derecha). Los ajustes "
+    "del modo simple se guardan aparte.":
+        "Professional: ten bands, from bass (left) to treble (right). Your simple mode "
+        "settings are kept separately.",
+    "Simple: graves, medios y agudos. Si quieres afinar más, prueba el modo profesional.":
+        "Simple: bass, mids and treble. For finer control, try professional mode.",
+    "🎙️  Micrófono (KORVEX Mic)": "🎙️  Microphone (KORVEX Mic)",
+    "Necesita PipeWire (con pw-cli) para ecualizar.": "Equalizing needs PipeWire (with pw-cli).",
+    "Abrir el ecualizador": "Open the equalizer",
+    "Sin ecualizar. Dale más cuerpo o más claridad a tu voz en la sección Ecualizador.":
+        "Not equalized. Give your voice more body or clarity in the Equalizer section.",
+    "Activo (modo profesional).": "On (professional mode).",
+    "Activo (modo simple).": "On (simple mode).",
 }

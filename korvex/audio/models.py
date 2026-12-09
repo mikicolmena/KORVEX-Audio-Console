@@ -10,6 +10,11 @@ class ChannelInfo:
     volume: int = 100; mute: bool = False; peak: float = 0.0; is_system: bool = False
     route: str = "both"     # con segunda salida: "both", "main" o "second"
     eq: list = field(default_factory=lambda: [0.0, 0.0, 0.0])   # graves, medios, agudos (dB)
+    eq_pro: list = field(default_factory=lambda: [0.0] * 10)    # 31 Hz … 16 kHz (dB)
+    eq_mode: str = "simple"                                      # cuál suena: "simple" o "pro"
+
+    def active_eq(self) -> list:
+        return list(self.eq_pro) if self.eq_mode == "pro" else list(self.eq)
 
 @dataclass
 class ProcessInfo:

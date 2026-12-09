@@ -70,3 +70,42 @@ def test_splash_and_logo(qapp):
     s.when_done(lambda: done.append(1))
     s.finish()                    # sin mostrar: se cierra al momento
     assert done == [1]
+
+
+def test_equalizer_page(qapp):
+    from korvex.ui.pages.equalizer import MIC, EqualizerPage
+    st = sample_state()
+    st.channels["korvex_ch_musica"].eq_pro = [2.0] * 10
+    page = EqualizerPage()
+    sent, mic = [], []
+    page.channel_eq_requested.connect(lambda sn, ch: sent.append((sn, ch)))
+    page.mic_changed.connect(mic.append)
+    page.on_state_updated(st)
+    keys = [page.track.itemData(i) for i in range(page.track.count())]
+    assert keys == ["korvex_ch_system", "korvex_ch_musica", MIC]
+    page.select_track("korvex_ch_musica")
+    assert page.stack.currentIndex() == 0 and page.simple[0].value() == 3
+    # pasar a profesional: guarda el modo; las 10 bandas que ya tenía se respetan
+    page.btn_pro.click()
+    assert sent[-1] == ("korvex_ch_musica", {"eq_mode": "pro"})
+    assert page.stack.currentIndex() == 1 and [b.value() for b in page.bands] == [2] * 10
+    page.bands[0].slider.setValue(-4)
+    assert sent[-1][1]["eq_pro"][0] == -4.0
+    page._on_preset(0)                                   # «Plano»
+    assert sent[-1][1] == {"eq_pro": [0.0] * 10}
+    # el micro va por su propia señal; primera vez en profesional: parte del simple
+    page.select_track(MIC)
+    page.btn_pro.click()
+    assert mic[-1]["eq_mode"] == "pro" and len(mic[-1]["eq_pro"]) == 10
+    assert not all(g == 0 for g in mic[-1]["eq_pro"])
+    # una pista que aún no existe se abre cuando llega
+    page.select_track("korvex_ch_nuevo")
+    st.channels["korvex_ch_nuevo"] = ChannelInfo("korvex_ch_nuevo", "Nuevo", 3)
+    st.channel_order.append("korvex_ch_nuevo")
+    page._last_user = 0
+    page.on_state_updated(st)
+    assert page._current == "korvex_ch_nuevo"
+    # sin PipeWire: mandos desactivados
+    st.fx_supported = False
+    page.on_state_updated(st)
+    assert not page.stack.isEnabled() and page.lbl_status.text()

@@ -490,7 +490,8 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         state.delay_supported = self._has_pw_loopback
         for sn, ci in state.channels.items():
             ci.route = self._channel_route(sn)
-            ci.eq = self._channel_eq(sn)
+            eqc = self._channel_eq_cfg(sn)
+            ci.eq, ci.eq_pro, ci.eq_mode = eqc["eq"], eqc["eq_pro"], eqc["eq_mode"]
         state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")

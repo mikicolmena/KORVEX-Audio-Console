@@ -6,11 +6,18 @@ from typing import List, Optional
 from korvex.log import log, log_once
 
 
-# Bandas del ecualizador: (nombre, filtro de PipeWire, frecuencia, Q)
+# Bandas del ecualizador simple: (nombre, filtro de PipeWire, frecuencia, Q)
 EQ_BANDS = (("low", "bq_lowshelf", 120.0, 0.7),
             ("mid", "bq_peaking", 1200.0, 0.8),
             ("high", "bq_highshelf", 6000.0, 0.7))
+# Ecualizador profesional: gráfico de 10 bandas por octavas (las frecuencias
+# ISO de los ecualizadores de estudio), cada una un filtro de campana de una
+# octava de ancho (Q = 1,41)
+PRO_FREQS = (31.0, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+PRO_Q = 1.41
+PRO_BANDS = tuple((f"b{int(fr)}", "bq_peaking", fr, PRO_Q) for fr in PRO_FREQS)
 EQ_MAX_DB = 12
+EQ_MODES = ("simple", "pro")
 
 def ladspa_dirs() -> List[str]:
     dirs = [d for d in (os.environ.get("LADSPA_PATH") or "").split(":") if d]
@@ -55,12 +62,33 @@ def noise_gate_threshold_db(level: float) -> float:
 def eq_is_flat(eq) -> bool:
     return not eq or all(abs(float(g)) < 0.05 for g in eq)
 
-def clean_eq(eq) -> List[float]:
+def clean_eq(eq, n: int = len(EQ_BANDS)) -> List[float]:
     try:
-        vals = [max(-EQ_MAX_DB, min(EQ_MAX_DB, round(float(g), 1))) for g in list(eq)[:3]]
+        vals = [max(-EQ_MAX_DB, min(EQ_MAX_DB, round(float(g), 1))) for g in list(eq)[:n]]
+        # NaN: sin valor (min/max no lo filtran bien)
+        vals = [0.0 if v != v else v for v in vals]
     except (TypeError, ValueError):
         vals = []
-    return (vals + [0.0, 0.0, 0.0])[:3]
+    return (vals + [0.0] * n)[:n]
+
+def clean_eq_pro(eq) -> List[float]:
+    return clean_eq(eq, len(PRO_BANDS))
+
+def clean_eq_mode(mode) -> str:
+    return mode if mode in EQ_MODES else "simple"
+
+def active_eq(mode, eq, eq_pro) -> List[float]:
+    """Las ganancias que suenan: las del modo elegido (cada modo guarda las suyas)."""
+    return clean_eq_pro(eq_pro) if clean_eq_mode(mode) == "pro" else clean_eq(eq)
+
+def normalize_eq(eq) -> List[float]:
+    """3 ganancias (simple) o 10 (profesional), saneadas."""
+    try: n = len(eq)
+    except TypeError: n = 0
+    return clean_eq_pro(eq) if n == len(PRO_BANDS) else clean_eq(eq)
+
+def bands_for(eq) -> tuple:
+    return PRO_BANDS if len(eq) == len(PRO_BANDS) else EQ_BANDS
 
 class FilterProcess:
     """Un proceso `pipewire -c <conf>` con module-filter-chain: ecualizador
@@ -78,7 +106,7 @@ class FilterProcess:
         self.playback = dict(playback)
         self.playback.setdefault("node.name", f"{self.PREFIX}{name}_out")
         self.channels = channels
-        self.eq = clean_eq(eq)
+        self.eq = normalize_eq(eq)       # 3 bandas (simple) o 10 (profesional)
         self.pitch = float(pitch or 0.0)
         self.noise = max(0.0, min(float(NOISE_MAX), float(noise or 0.0)))
         self.proc: Optional[subprocess.Popen] = None
@@ -92,7 +120,7 @@ class FilterProcess:
     def structure(self) -> tuple:
         """Lo que obliga a reiniciar el proceso si cambia (el resto va en directo)."""
         return (self.capture_target, self.capture_is_sink, tuple(sorted(self.playback.items())),
-                self.channels, abs(self.pitch) >= 0.05, self.noise > 0)
+                self.channels, len(self.eq), abs(self.pitch) >= 0.05, self.noise > 0)
 
     def _q(self, v) -> str:
         return '"' + str(v).replace("\\", "").replace('"', "") + '"'
@@ -114,7 +142,7 @@ class FilterProcess:
                          f'"Range (dB)" = -90.0 "{GATE_OUTPUT_SELECT}" = 0 }} }}')
             links.append('{ output = "hp:Out" input = "gate:Input" }')
             prev = "gate"
-        for (band, label, freq, q), gain in zip(EQ_BANDS, self.eq):
+        for (band, label, freq, q), gain in zip(bands_for(self.eq), self.eq):
             nodes.append(f'{{ type = builtin name = {band} label = {label} '
                          f'control = {{ "Freq" = {freq} "Q" = {q} "Gain" = {gain} }} }}')
             if prev:
@@ -203,13 +231,14 @@ context.modules = [
     def set_params(self, eq, pitch: float, noise: Optional[float] = None) -> bool:
         """Cambia los mandos en directo. False si hace falta reiniciar
         (p. ej. activar/quitar el cambio de tono o la reducción de ruido)."""
-        eq = clean_eq(eq); pitch = float(pitch or 0.0)
+        eq = normalize_eq(eq); pitch = float(pitch or 0.0)
+        if len(eq) != len(self.eq): return False       # cambio de modo: otro grafo
         noise = self.noise if noise is None else max(0.0, min(float(NOISE_MAX), float(noise)))
         if (abs(pitch) >= 0.05) != (abs(self.pitch) >= 0.05): return False
         if (noise > 0) != (self.noise > 0): return False
         nid = self._find_node()
         if nid is None: return False
-        params = " ".join(f'"{band}:Gain" {g}' for (band, *_), g in zip(EQ_BANDS, eq))
+        params = " ".join(f'"{band}:Gain" {g}' for (band, *_), g in zip(bands_for(eq), eq))
         if abs(pitch) >= 0.05: params += f' "pitch:Semitones" {pitch}'
         if noise > 0:
             params += f' "gate:Threshold (dB)" {noise_gate_threshold_db(noise)}'

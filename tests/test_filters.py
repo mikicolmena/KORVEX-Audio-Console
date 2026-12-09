@@ -62,3 +62,46 @@ def test_noise_toggle_needs_restart():
     assert off.structure() != on.structure()       # activar/quitar: reinicio
     assert on.structure() == on7.structure()       # cambiar intensidad: en directo
     assert off.set_params([0, 0, 0], 0, 5) is False
+
+
+def test_pro_eq_has_ten_bands():
+    from korvex.audio.filters import PRO_FREQS, active_eq, normalize_eq
+    eq = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    fx = FilterProcess("musica_master", "korvex_ch_musica", True,
+                       {"target.object": "korvex_master"}, 2, eq)
+    conf = fx._conf()
+    assert conf.count("bq_peaking") == 10 and "bq_lowshelf" not in conf
+    assert '"Freq" = 31.0' in conf and '"Freq" = 16000.0' in conf
+    assert '{ output = "b31:Out" input = "b63:In" }' in conf
+    assert len(PRO_FREQS) == 10 and normalize_eq(eq) == [float(g) for g in eq]
+    # cambiar de modo (3 <-> 10 bandas) obliga a reiniciar el filtro
+    simple = FilterProcess("musica_master", "korvex_ch_musica", True,
+                           {"target.object": "korvex_master"}, 2, [1, 0, 0])
+    assert fx.structure() != simple.structure()
+    assert simple.set_params(eq, 0) is False
+    assert active_eq("pro", [1, 2, 3], eq) == normalize_eq(eq)
+    assert active_eq("simple", [1, 2, 3], eq) == [1.0, 2.0, 3.0]
+    assert active_eq("raro", [1, 2, 3], eq) == [1.0, 2.0, 3.0]
+
+
+def test_pro_eq_with_mic_chain():
+    fx = FilterProcess("mic", "src", False, {"node.name": "korvex_mic"}, 1, [0] * 10, 3, noise=5)
+    conf = fx._conf()
+    assert '{ output = "gate:Output" input = "b31:In" }' in conf
+    assert '{ output = "b16000:Out" input = "pitch:Input" }' in conf
+
+
+def test_eq_math():
+    from korvex.audio.eqmath import response_db, simple_to_pro
+    from korvex.audio.filters import PRO_FREQS
+    flat = response_db([0, 0, 0], [20, 1000, 20000])
+    assert all(abs(v) < 1e-6 for v in flat)
+    assert abs(response_db([6, 0, 0], [30])[0] - 6) < 0.5      # estantería de graves
+    pro = [0] * 10; pro[5] = 6
+    assert abs(response_db(pro, [1000])[0] - 6) < 0.01        # campana en 1 kHz
+    for eq in ([6, 0, 0], [5, -2, 3], [-3, 2, 5]):
+        conv = simple_to_pro(eq)
+        # suena igual (dentro de 1 dB) en las 10 bandas
+        assert all(abs(a - b) < 1.0 for a, b in
+                   zip(response_db(eq, PRO_FREQS), response_db(conv, PRO_FREQS)))
+    assert simple_to_pro([0, 0, 0]) == [0.0] * 10

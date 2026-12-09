@@ -3,6 +3,44 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.10.0] — 2026-12-09 · Ecualizador profesional
+
+#### Novedades
+
+- **Nueva sección 📊 Ecualizador** en la barra lateral, justo debajo del Mezclador. Arriba eliges la **pista** que quieres ajustar: cualquier canal o el micrófono (KORVEX Mic, si está activado).
+- **Dos modos para cada pista:**
+  - **Simple:** los tres mandos de siempre (graves, medios y agudos). Debajo de cada uno se explica qué parte del sonido cambia.
+  - **Profesional:** un ecualizador gráfico de **10 bandas**, como los de estudio: 31, 63, 125, 250 y 500 Hz y 1, 2, 4, 8 y 16 kHz. Cada banda sube o baja de −12 a +12 dB. Al pasar el ratón por encima te dice qué controla (por ejemplo, «Presencia: claridad, pasos en los juegos»).
+- **Curva de cómo suena:** encima de los mandos se dibuja la respuesta del ecualizador, de los graves (izquierda) a los agudos (derecha), y se mueve mientras arrastras. Se ha medido con tonos a través del filtro real de PipeWire y coincide con lo que suena a 0,1 dB.
+- **Estilos listos** para cada modo:
+  - En los canales: más graves, más agudos, música, voces más claras, juegos (pasos y detalles) y modo noche (menos graves).
+  - En el micro: voz de radio, podcast, quitar retumbe y más presencia.
+  - Además, **Restablecer** lo deja todo plano.
+- **Cada modo guarda sus propios ajustes**, y suena el que esté elegido. Puedes probar el profesional y volver al simple sin perder nada.
+- **La primera vez que pasas al modo profesional, parte de lo que tenías en el simple:** las 10 bandas se colocan para que suene igual (menos de 1 dB de diferencia), y desde ahí afinas.
+
+#### Cambios
+
+- **El botón EQ de cada canal** del Mezclador ya no abre una ventanita: te lleva a la sección Ecualizador con ese canal elegido. Su descripción emergente muestra las bandas activas también en modo profesional.
+- **En la página Micrófono**, la tarjeta «Ecualizador de voz» indica si está activo (y en qué modo) y tiene un botón **Abrir el ecualizador**, que lleva a la nueva sección con el micro elegido. Los estilos de voz que había ahí siguen disponibles en el modo simple.
+- **Lo que ya tenías ecualizado se conserva:** los canales y el micro siguen en modo simple con los mismos ajustes. No hay que configurar nada.
+- **Como siempre, nada se activa solo:** con todas las bandas a 0 no se crea ningún filtro.
+
+#### Cómo se ha comprobado
+
+- Pruebas en un PipeWire aislado, con dispositivos falsos:
+  - Se han medido tonos de 50 Hz a 8 kHz a través del filtro de 10 bandas y del simple, y la ganancia medida coincide con la curva.
+  - Con el motor de la app completo, se ha comprobado en un canal y en el micro el paso de simple a profesional y vuelta: el filtro se rehace y los ajustes de cada modo se conservan.
+  - Mover una banda se aplica en directo, sin reiniciar el filtro.
+  - Al dejarlo plano se quita el filtro.
+  - Al cerrar no queda ningún proceso de filtro.
+- Pruebas nuevas:
+  - El filtro de 10 bandas y su orden en la cadena del micro (después de la reducción de ruido y antes del cambio de voz).
+  - Los valores raros en `config.json`.
+  - La página Ecualizador: pistas, cambio de modo, estilos, pista pedida desde el Mezclador y aviso sin PipeWire.
+  - El cálculo de la curva y el paso de simple a profesional.
+- Toda la sección está traducida al inglés.
+
 ## [1.9.2] — 2026-12-08 · Actualizaciones más seguras y ventana más fluida
 
 #### Correcciones

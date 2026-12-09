@@ -6,7 +6,7 @@ from typing import List, Optional
 import pulsectl
 from PyQt6.QtCore import pyqtSlot
 
-from korvex.audio.filters import FilterProcess, clean_eq, eq_is_flat
+from korvex.audio.filters import FilterProcess, eq_is_flat, normalize_eq
 from korvex.audio.loopback import LoopbackProcess
 from korvex.audio.util import is_index_error
 from korvex.i18n import tr
@@ -77,7 +77,7 @@ class RoutingMixin:
                             if fx: fx.stop()
                             if new.start(): self._fx[key] = new
                             else: ok = False
-                        elif fx.eq != clean_eq(eq) and not fx.set_params(eq, 0):
+                        elif fx.eq != normalize_eq(eq) and not fx.set_params(eq, 0):
                             fx.stop()
                             if new.start(): self._fx[key] = new
                             else: ok = False

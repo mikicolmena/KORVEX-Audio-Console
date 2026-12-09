@@ -83,12 +83,13 @@ def test_whole_ui_in_english(english, worker):
     from tests.test_ui import sample_state
     from korvex.ui.pages.apps import AppsPage
     from korvex.ui.pages.channels import ChannelsPage
+    from korvex.ui.pages.equalizer import EqualizerPage
     from korvex.ui.pages.mic import MicPage
     from korvex.ui.pages.output import OutputPage
     from korvex.ui.pages.settings import SettingsPage
     st = sample_state()
     pages = [ChannelsPage(worker), AppsPage(worker), OutputPage(worker), MicPage(),
-             SettingsPage(True, 0, True)]
+             SettingsPage(True, 0, True), EqualizerPage()]
     allowed = {"Música", "Español", "Idioma · Language", "Micro", "Altavoces", "Auriculares"}
     bad = []
     for p in pages:

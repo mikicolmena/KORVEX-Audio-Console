@@ -7,7 +7,7 @@ import pulsectl
 from PyQt6.QtCore import pyqtSlot
 
 from korvex.actions import STEP
-from korvex.audio.filters import clean_eq
+from korvex.audio.filters import EQ_MODES, active_eq, clean_eq, clean_eq_pro, clean_eq_mode
 from korvex.audio.util import generate_sink_name, is_index_error, sanitize_channel_name
 from korvex.i18n import tr
 from korvex.log import log
@@ -15,11 +15,18 @@ from korvex.log import log
 
 class ChannelsMixin:
 
-    def _channel_eq(self, sink_name: str) -> List[float]:
+    def _channel_eq_cfg(self, sink_name: str) -> dict:
+        """Ajustes de los dos ecualizadores del canal y cuál suena."""
         for c in self.config.get("channels", []):
             if c.get("sink_name") == sink_name:
-                return clean_eq(c.get("eq"))
-        return [0.0, 0.0, 0.0]
+                return {"eq": clean_eq(c.get("eq")), "eq_pro": clean_eq_pro(c.get("eq_pro")),
+                        "eq_mode": clean_eq_mode(c.get("eq_mode"))}
+        return {"eq": clean_eq(None), "eq_pro": clean_eq_pro(None), "eq_mode": "simple"}
+
+    def _channel_eq(self, sink_name: str) -> List[float]:
+        """Las ganancias que suenan en el canal (3 o 10 bandas según el modo)."""
+        c = self._channel_eq_cfg(sink_name)
+        return active_eq(c["eq_mode"], c["eq"], c["eq_pro"])
 
     # ------------------------------------------------------------------
     # MODELO DE VOLUMEN
@@ -215,6 +222,24 @@ class ChannelsMixin:
             self._sync_channel_links(only=sink_name)
         except Exception as e:
             log("ERROR", f"set_channel_eq: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(str, dict)
+    def set_channel_eq_settings(self, sink_name, changes):
+        """Ecualizador del canal desde la página Ecualizador: solo las claves que
+        vengan ("eq": 3 ganancias, "eq_pro": 10, "eq_mode": "simple"/"pro")."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            for c in self.config.get("channels", []):
+                if c.get("sink_name") == sink_name:
+                    if "eq" in changes: c["eq"] = clean_eq(changes["eq"])
+                    if "eq_pro" in changes: c["eq_pro"] = clean_eq_pro(changes["eq_pro"])
+                    if changes.get("eq_mode") in EQ_MODES: c["eq_mode"] = changes["eq_mode"]
+                    break
+            self._save_config()
+            self._sync_channel_links(only=sink_name)
+        except Exception as e:
+            log("ERROR", f"set_channel_eq_settings: {e}")
         finally: self._unlock()
 
     @pyqtSlot(str)

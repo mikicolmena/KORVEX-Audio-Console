@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.9.2-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.10.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -18,7 +18,7 @@ sin tocar la configuración de audio de tu sistema.
 
 </div>
 
-> 🇬🇧 **English:** KORVEX Audio Console is a virtual audio mixer for Linux (PipeWire/PulseAudio) built for streaming: create channels (Game, Music, Discord…), send each app to one, and control their volume separately, with a virtual microphone (noise reduction, EQ, voice changer), dual output, ducking and global shortcuts. **The app is available in English and Spanish** (automatic, or choose it in *Settings → Language*). Install the `.deb` from [Releases](../../releases/latest) with `sudo apt install ./korvex-audio-console_*_all.deb`.
+> 🇬🇧 **English:** KORVEX Audio Console is a virtual audio mixer for Linux (PipeWire/PulseAudio) built for streaming: create channels (Game, Music, Discord…), send each app to one, and control their volume separately, with a simple or professional 10-band equalizer per channel, a virtual microphone (noise reduction, EQ, voice changer), dual output, ducking and global shortcuts. **The app is available in English and Spanish** (automatic, or choose it in *Settings → Language*). Install the `.deb` from [Releases](../../releases/latest) with `sudo apt install ./korvex-audio-console_*_all.deb`.
 
 ---
 
@@ -33,7 +33,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Fader y mute independientes** por canal
 - **Volumen, mute y vúmetro por app**, además del de su canal
 - **Vúmetros en tiempo real** leídos del propio canal
-- **Ecualizador por canal** (graves, medios, agudos) y **ducking**: baja la música cuando hablan en Discord
+- **Ecualizador** para cada canal y para el micro: **simple** (graves, medios, agudos) o **profesional** (10 bandas de 31 Hz a 16 kHz, con la curva de cómo suena y estilos listos)
+- **Ducking**: baja la música cuando hablan en Discord
 - **Renombrar, borrar y reordenar** canales (arrastrando)
 
 </td>
@@ -54,7 +55,7 @@ sin tocar la configuración de audio de tu sistema.
 ### 🎙️ Micrófono
 - **KORVEX Mic**: tu micro como micrófono virtual para Discord, OBS…
 - **Reducción de ruido**: silencia el teclado, el ventilador o la calle mientras no hablas, con intensidad ajustable
-- **Ecualizador de voz** con estilos (voz de radio, más clara, más grave)
+- **Ecualizador de voz** simple o profesional, con estilos (voz de radio, podcast, quitar retumbe…)
 - **Cambio de voz**: sube o baja el tono (con `rubberband-ladspa`)
 - **Oírte** por tus auriculares para comprobar cómo suenas
 
@@ -233,6 +234,12 @@ El mezclador solo funciona mientras KORVEX está abierto: al cerrarlo, las apps 
 <summary><b>¿Cómo uso KORVEX Mic en Discord u OBS?</b></summary>
 <br>
 Actívalo en <b>🎙️ Micrófono</b> y elige tu micro real. Después, en Discord (Ajustes → Voz y vídeo → Dispositivo de entrada) o en OBS (Captura de entrada de audio) elige <b>KORVEX Mic</b>. La reducción de ruido, el ecualizador y el cambio de voz se aplican al momento. Usan los paquetes <code>swh-plugins</code> y <code>rubberband-ladspa</code>, que el .deb instala solo.
+</details>
+
+<details>
+<summary><b>¿Cómo funciona el ecualizador?</b></summary>
+<br>
+En <b>📊 Ecualizador</b> eliges la pista (un canal o KORVEX Mic) y el modo. El <b>simple</b> tiene tres mandos: graves, medios y agudos. El <b>profesional</b> tiene diez bandas, de los graves más profundos (31 Hz, a la izquierda) a los agudos más finos (16 kHz, a la derecha); si pasas el ratón por encima de cada una te dice qué parte del sonido cambia. Arriba ves la curva de cómo va a sonar, y en <i>Estilo</i> tienes ajustes listos (más graves, voces más claras, juegos, modo noche…). Cada modo guarda sus propios ajustes y suena el que esté elegido. La primera vez que pasas al profesional, parte de lo que tenías en el simple para que no cambie el sonido. El botón <b>EQ</b> de cada canal en el Mezclador te lleva directo a su ecualizador. Necesita PipeWire.
 </details>
 
 <details>

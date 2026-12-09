@@ -23,6 +23,7 @@ korvex/
 │   ├── worker_*.py          una parte del motor por archivo (mixins, ver abajo)
 │   ├── models.py            AppState / ChannelInfo / ProcessInfo (motor -> interfaz)
 │   ├── filters.py           filtros de PipeWire (reducción de ruido, ecualizador, tono)
+│   ├── eqmath.py            curva de respuesta del ecualizador y paso simple -> profesional
 │   ├── loopback.py          enlaces con retardo (pw-loopback)
 │   ├── peaks.py             vúmetros (parec)
 │   ├── tools.py             herramientas disponibles (pactl, parec…)
@@ -35,7 +36,7 @@ korvex/
 ├── ui/                      INTERFAZ (hilo principal)
 │   ├── main_window.py       ventana: barra lateral, páginas, bandeja
 │   ├── pages/               una página por entrada de la barra lateral
-│   ├── dialogs.py           ecualizador, borrar/añadir canal, actualización
+│   ├── dialogs.py           borrar/añadir canal, actualización
 │   ├── widgets.py           controles reutilizables (vúmetro, deslizadores…)
 │   ├── splash.py            pantalla de carga
 │   ├── tray.py              icono de la bandeja con control rápido
@@ -102,6 +103,13 @@ deben usar `_try_lock()` / `_check_lock()` y liberar en `finally`.
 | `~/.local/state/korvex-audio-console/korvex.log` | ambos (con cerrojo) | registro rotativo (1 MB) |
 
 Cada archivo tiene un único dueño, para que nunca escriban dos hilos el mismo.
+
+**Ecualizador**: cada canal (y `mic`) guarda `eq` (3 ganancias: graves, medios,
+agudos), `eq_pro` (10 ganancias: 31 Hz … 16 kHz) y `eq_mode` (`"simple"` o
+`"pro"`). Suena solo el modo elegido (`filters.active_eq`); el otro se conserva.
+Si todo está a 0 no se crea filtro. Cambiar de modo cambia el número de bandas
+del filtro y obliga a reiniciarlo (un corte de un instante); mover una banda va
+en directo con `pw-cli`.
 
 ## Normas del proyecto
 

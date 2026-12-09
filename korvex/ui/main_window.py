@@ -22,6 +22,7 @@ from korvex.ui.dialogs import UpdateDialog
 from korvex.ui.osd import Osd
 from korvex.ui.pages.apps import AppsPage
 from korvex.ui.pages.channels import ChannelsPage
+from korvex.ui.pages.equalizer import MIC, EqualizerPage
 from korvex.ui.pages.mic import MicPage
 from korvex.ui.pages.output import OutputPage
 from korvex.ui.pages.settings import SettingsPage
@@ -52,8 +53,8 @@ class MainWindow(QMainWindow):
         ml = QHBoxLayout(central); ml.setContentsMargins(0, 0, 0, 0); ml.setSpacing(0)
         self.sidebar = QListWidget(); self.sidebar.setObjectName("SideBar")
         # (el ancho lo fija el contenedor SideBarWrap)
-        for label in (tr("🎚️  Mezclador"), tr("🎛️  Aplicaciones"), tr("🎙️  Micrófono"),
-                      tr("🎧  Salida Maestra"), tr("⚙️  Ajustes")):
+        for label in (tr("🎚️  Mezclador"), tr("📊  Ecualizador"), tr("🎛️  Aplicaciones"),
+                      tr("🎙️  Micrófono"), tr("🎧  Salida Maestra"), tr("⚙️  Ajustes")):
             self.sidebar.addItem(QListWidgetItem(label))
         self.sidebar.setCurrentRow(0)
         # Barra lateral + aviso de actualización (abajo, solo si hay versión nueva)
@@ -105,7 +106,13 @@ class MainWindow(QMainWindow):
         self.settings_page.restart_requested.connect(self.restart_app)
         self.mic_page = MicPage()
         self.mic_page.mic_changed.connect(self.worker.set_mic)
+        self.mic_page.open_equalizer.connect(lambda: self.open_equalizer(MIC))
+        self.eq_page = EqualizerPage()
+        self.eq_page.channel_eq_requested.connect(self.worker.set_channel_eq_settings)
+        self.eq_page.mic_changed.connect(self.worker.set_mic)
+        self.channels_page.open_equalizer.connect(self.open_equalizer)
         self.stack.addWidget(self.channels_page)
+        self.stack.addWidget(self.eq_page)
         self.stack.addWidget(self.apps_page)
         self.stack.addWidget(self.mic_page)
         self.stack.addWidget(self.output_page)
@@ -118,6 +125,7 @@ class MainWindow(QMainWindow):
         self.worker.state_updated.connect(self.apps_page.on_state_updated)
         self.worker.state_updated.connect(self.output_page.on_state_updated)
         self.worker.state_updated.connect(self.mic_page.on_state_updated)
+        self.worker.state_updated.connect(self.eq_page.on_state_updated)
         self.worker.state_updated.connect(self.settings_page.on_state_updated)
         self.worker.peaks_updated.connect(self.mic_page.on_peaks_updated)
         self.worker.state_updated.connect(self._sync_shortcuts)
@@ -137,7 +145,6 @@ class MainWindow(QMainWindow):
         self._meter_mode = "channels"
         self.channels_page.add_channel_requested.connect(self.worker.add_channel)
         self.channels_page.reorder_requested.connect(self.worker.reorder_channels)
-        self.channels_page.channel_eq_requested.connect(self.worker.set_channel_eq)
         self.output_page.set_output_requested.connect(self.worker.set_output_sink)
         self.output_page.second_output_requested.connect(self.worker.set_second_output)
         self.output_page.second_volume_requested.connect(self.worker.set_second_volume)
@@ -272,6 +279,12 @@ class MainWindow(QMainWindow):
         if mode != self._meter_mode:
             self._meter_mode = mode
             self.meter_mode_changed.emit(mode)
+
+    def open_equalizer(self, key: str):
+        """Botón EQ de un canal o «Abrir el ecualizador» del micro: esa pista
+        en la página Ecualizador."""
+        self.eq_page.select_track(key)
+        self.sidebar.setCurrentRow(self.stack.indexOf(self.eq_page))
 
     def showEvent(self, event):
         super().showEvent(event); self._sync_meters()

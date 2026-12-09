@@ -1,56 +1,19 @@
-"""Diálogos: ecualizador, borrar/añadir canal y actualización."""
+"""Diálogos: borrar/añadir canal y actualización."""
 
 import html
-from typing import Optional
 
-from PyQt6.QtCore import QTimer, QUrl, Qt, pyqtSignal
+from PyQt6.QtCore import QTimer, QUrl, Qt
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
 
-from korvex.audio.filters import EQ_MAX_DB, clean_eq
 from korvex.audio.util import sanitize_channel_name
-from korvex.i18n import N_, tr
+from korvex.i18n import tr
 from korvex.meta import APP_REPO_URL, APP_VERSION
 from korvex.ui.style import BORDER, PANEL_BG, TEXT_MAIN, TEXT_MUTED
-from korvex.ui.widgets import LabeledSlider
 from korvex.updater import UpdateChecker, is_installed_package
 
-
-class EqDialog(QDialog):
-    """Graves / medios / agudos (±12 dB). Los cambios suenan al momento."""
-    eq_changed = pyqtSignal(list)
-    BAND_NAMES = (N_("Graves"), N_("Medios"), N_("Agudos"))
-
-    def __init__(self, title: str, eq: list, parent=None, presets: Optional[dict] = None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("Ecualizador")); self.setModal(True); self.setFixedWidth(460)
-        l = QVBoxLayout(self); l.setContentsMargins(24, 24, 24, 24); l.setSpacing(12)
-        t = QLabel(title); t.setObjectName("SettingLabel"); t.setTextFormat(Qt.TextFormat.PlainText)
-        l.addWidget(t)
-        self.sliders = []
-        for name, g in zip(self.BAND_NAMES, clean_eq(eq)):
-            ls = LabeledSlider(tr(name), -EQ_MAX_DB, EQ_MAX_DB, 1, "dB", live=True, signed=True)
-            ls.set_value(g, force=True)
-            ls.committed.connect(lambda _v: self._emit())
-            l.addWidget(ls); self.sliders.append(ls)
-        row = QHBoxLayout()
-        b_reset = QPushButton(tr("Restablecer")); b_reset.clicked.connect(self._reset)
-        b_close = QPushButton(tr("Cerrar")); b_close.setObjectName("PrimaryBtn")
-        b_close.clicked.connect(self.accept)
-        row.addWidget(b_reset); row.addStretch(); row.addWidget(b_close)
-        l.addLayout(row)
-
-    def values(self) -> list:
-        return [float(s.value()) for s in self.sliders]
-
-    def _emit(self):
-        self.eq_changed.emit(self.values())
-
-    def _reset(self):
-        for s in self.sliders: s.set_value(0, force=True)
-        self._emit()
 
 class DeleteConfirmDialog(QDialog):
     def __init__(self, channel_name: str, parent=None):

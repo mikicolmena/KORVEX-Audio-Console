@@ -43,6 +43,19 @@ QSlider#Fader::add-page:vertical {{ margin: 0 8px; background-color: {ACCENT}; b
 QSlider#Fader::handle:vertical {{ height: 14px; width: 24px; margin: 0 -9px; border-radius: 7px; background-color: #FFFFFF; border: 2px solid {ACCENT}; }}
 QSlider#Fader::handle:vertical:hover {{ background-color: {TEXT_MAIN}; }}
 QSlider#Fader::handle:vertical:pressed {{ background-color: {ACCENT_HOVER}; }}
+QSlider#EqBand {{ background: transparent; min-width: 26px; }}
+QSlider#EqBand::groove:vertical {{ width: 6px; background: rgba(0, 0, 0, 0.55); border-radius: 3px; border: 1px solid rgba(255,255,255,0.06); }}
+QSlider#EqBand::handle:vertical {{ height: 12px; width: 22px; margin: 0 -9px; border-radius: 6px; background: #FFFFFF; border: 2px solid {ACCENT}; }}
+QSlider#EqBand::handle:vertical:hover {{ background: {TEXT_MAIN}; }}
+QSlider#EqBand::handle:vertical:pressed {{ background: {ACCENT_HOVER}; }}
+QSlider#EqBand::handle:vertical:disabled {{ border-color: {BORDER_HOVER}; }}
+QLabel#EqBandValue {{ color: {TEXT_MAIN}; font-size: 8.5pt; font-weight: 600; }}
+QLabel#EqBandFreq {{ color: {TEXT_MAIN}; font-size: 9pt; font-weight: 700; }}
+QLabel#EqBandUnit {{ color: {TEXT_MUTED}; font-size: 7.5pt; }}
+QPushButton#ModeBtn {{ background-color: {PANEL_BG}; border: 1px solid {BORDER}; padding: 0 18px; border-radius: 8px; color: {TEXT_MUTED}; font-weight: 600; }}
+QPushButton#ModeBtn:hover {{ background-color: {PANEL_LIGHT}; color: {TEXT_MAIN}; }}
+QPushButton#ModeBtn:checked {{ background-color: {ACCENT_DIM}; border-color: {ACCENT}; color: {ACCENT}; }}
+QPushButton#ModeBtn:disabled {{ color: {BORDER_HOVER}; }}
 QSlider#AppFader {{ background: transparent; min-height: 18px; }}
 QSlider#AppFader::groove:horizontal {{ border: none; height: 6px; background: rgba(0, 0, 0, 0.55); border-radius: 3px; }}
 QSlider#AppFader::sub-page:horizontal {{ background: {ACCENT}; border-radius: 3px; }}

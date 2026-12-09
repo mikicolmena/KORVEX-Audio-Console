@@ -63,3 +63,33 @@ def test_volume_cap(worker):
     assert worker._volume_cap() == 0
     worker.config["volume_cap"] = 80
     assert worker._volume_cap() == 80
+
+
+def test_channel_eq_settings(qapp, tmp_path):
+    w, _ = make(qapp, tmp_path, {"volume_model": 2, "channels": [
+        {"name": "Música", "sink_name": "korvex_ch_musica", "eq": [3, 0, 0],
+         "eq_pro": [99, -99], "eq_mode": "raro"}]})
+    sn = "korvex_ch_musica"
+    # valores raros del JSON: saneados, y el modo desconocido = simple
+    assert w._channel_eq_cfg(sn) == {"eq": [3.0, 0.0, 0.0],
+                                     "eq_pro": [12.0, -12.0] + [0.0] * 8,
+                                     "eq_mode": "simple"}
+    assert w._channel_eq(sn) == [3.0, 0.0, 0.0]
+    w._running = True                       # sin servidor: solo guarda la config
+    w.set_channel_eq_settings(sn, {"eq_mode": "pro", "eq_pro": [1] * 10})
+    assert w._channel_eq(sn) == [1.0] * 10
+    w.set_channel_eq_settings(sn, {"eq_mode": "nada", "eq": [0, 2, 0]})
+    c = w._channel_eq_cfg(sn)
+    assert c["eq_mode"] == "pro" and c["eq"] == [0.0, 2.0, 0.0]   # cada modo guarda lo suyo
+    w.set_channel_eq_settings(sn, {"eq_mode": "simple"})
+    assert w._channel_eq(sn) == [0.0, 2.0, 0.0]
+    w._running = False
+
+
+def test_mic_eq_mode(qapp, tmp_path):
+    w, _ = make(qapp, tmp_path, {"volume_model": 2, "mic": {
+        "eq": [1, 2, 3], "eq_pro": [4] * 10, "eq_mode": "pro"}})
+    m = w._mic_cfg()
+    assert m["eq_mode"] == "pro" and m["eq_pro"] == [4.0] * 10 and m["eq"] == [1.0, 2.0, 3.0]
+    w.config["mic"]["eq_mode"] = 5
+    assert w._mic_cfg()["eq_mode"] == "simple"
