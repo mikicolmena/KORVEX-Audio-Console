@@ -104,6 +104,7 @@ class ChannelStrip(QFrame):
 
         self.fader = QSlider(Qt.Orientation.Vertical)
         self.fader.setObjectName("Fader")
+        self.fader.setAccessibleName(tr("Volumen de {name}", name=info.name))
         self.fader.setRange(0, 100)
         self.fader.setValue(info.volume)
         self.fader.setInvertedAppearance(False)
@@ -202,6 +203,7 @@ class ChannelStrip(QFrame):
     def update_state(self, info: ChannelInfo):
         if self._current_name != info.name:
             self._current_name = info.name
+            self.fader.setAccessibleName(tr("Volumen de {name}", name=info.name))
             self._apply_dynamic_width(info.name)
             self.lbl_name.setToolTip(self._tooltip(info.name))
         if self._pending_volume is not None:

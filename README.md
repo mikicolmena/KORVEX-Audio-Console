@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.10.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.10.1-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -294,7 +294,7 @@ Más detalle en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Antes de enviar cambios, pasa las comprobaciones (las mismas que hace GitHub en cada push):
 
 ```bash
-pip3 install --user pyflakes pytest
+pip3 install --user pyflakes pytest      # o: pip install -e ".[dev]"
 python3 -m pyflakes korvex korvexaudioconsole.py tests
 QT_QPA_PLATFORM=offscreen python3 -m pytest
 ```

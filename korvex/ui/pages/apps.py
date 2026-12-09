@@ -219,6 +219,9 @@ class ProcessTable(QTableWidget):
             it0.setToolTip(proc.name)
         if it1.text() != proc.name:
             it1.setText(proc.name)
+            vw = self.vol_widgets.get(proc.app_key)
+            if vw is not None:
+                vw.slider.setAccessibleName(tr("Volumen de {name}", name=proc.name))
         tip = [proc.name]
         if proc.app_key.startswith("steam:"):
             tip.append(f"Steam · AppID {proc.app_key.split(':', 1)[1]}")

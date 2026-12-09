@@ -3,6 +3,22 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.10.1] — 2026-12-09 · Accesibilidad y pequeños arreglos
+
+#### Mejoras
+
+- **Lectores de pantalla:** las barras de volumen y del ecualizador ya tienen nombre. Un lector como Orca anuncia «Volumen de Música», «Volumen de Firefox», «Graves» o «1 kHz» en vez de un deslizador sin nombre. Las bandas del ecualizador profesional leen también su explicación (qué parte del sonido cambian). El nombre se actualiza si renombras un canal.
+- **Icono nítido en pantallas HiDPI:** el paquete instala también el icono de 512 px. Antes solo llevaba los de 128 y 256, y al 200 % de escala el icono del menú de aplicaciones podía verse pixelado.
+
+#### Correcciones
+
+- **El registro ya no repite de golpe avisos antiguos en sesiones muy largas.** Para no llenar el registro, cada aviso repetido solo se escribe una vez, y KORVEX recuerda hasta 1000 distintos. Al llegar a ese límite antes los olvidaba todos a la vez, y los que se seguían repitiendo volvían a escribirse. Ahora solo olvida el más antiguo, y los que siguen apareciendo se mantienen recordados.
+
+#### Desarrollo
+
+- `pyproject.toml` tiene un grupo `dev` con las herramientas de las pruebas (`pip install -e ".[dev]"`), y el README lo menciona.
+- Prueba nueva: el registro olvida primero el aviso más antiguo y no repite los recientes.
+
 ## [1.10.0] — 2026-12-09 · Ecualizador profesional
 
 #### Novedades

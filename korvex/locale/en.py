@@ -431,4 +431,5 @@ EN = {
         "Not equalized. Give your voice more body or clarity in the Equalizer section.",
     "Activo (modo profesional).": "On (professional mode).",
     "Activo (modo simple).": "On (simple mode).",
+    "Volumen de {name}": "{name} volume",
 }

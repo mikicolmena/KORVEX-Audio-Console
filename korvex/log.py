@@ -5,6 +5,7 @@ suele arrancar sin terminal, desde el menú o con el sistema)."""
 import os
 import threading
 import time
+from collections import OrderedDict
 from typing import Optional
 
 LOG_MAX_BYTES = 1_000_000          # al pasar de 1 MB: korvex.log -> korvex.log.1
@@ -60,16 +61,22 @@ def log(tag: str, msg: str):
             pass
 
 
-_logged_once: set = set()
+LOG_ONCE_MAX = 1000
+_logged_once: "OrderedDict[str, None]" = OrderedDict()
+_once_lock = threading.Lock()
 
 
 def log_once(tag: str, msg: str):
     """Igual que log(), pero cada mensaje distinto solo se imprime una vez
     (para errores dentro del bucle de sondeo que se repetirían cada 250 ms)."""
     key = f"{tag}|{msg}"
-    if key in _logged_once: return
-    # Muchos mensajes llevan índices o PIDs: sin límite, el conjunto crecería
-    # sin parar en una sesión de semanas en la bandeja
-    if len(_logged_once) > 1000: _logged_once.clear()
-    _logged_once.add(key)
+    with _once_lock:
+        if key in _logged_once:
+            _logged_once.move_to_end(key)      # sigue repitiéndose: se recuerda más
+            return
+        # Muchos mensajes llevan índices o PIDs: sin límite crecería sin parar en
+        # una sesión de semanas en la bandeja. Se olvidan los más antiguos (antes
+        # se borraba todo de golpe y volvían a salir los que aún se repetían).
+        _logged_once[key] = None
+        if len(_logged_once) > LOG_ONCE_MAX: _logged_once.popitem(last=False)
     log(tag, msg)

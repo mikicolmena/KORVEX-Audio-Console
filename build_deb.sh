@@ -74,6 +74,7 @@ mkdir -p "${ROOT}/usr/lib/${PKG_NAME}"
 mkdir -p "${ROOT}/usr/share/applications"
 mkdir -p "${ROOT}/usr/share/icons/hicolor/128x128/apps"
 mkdir -p "${ROOT}/usr/share/icons/hicolor/256x256/apps"
+mkdir -p "${ROOT}/usr/share/icons/hicolor/512x512/apps"
 mkdir -p "${ROOT}/usr/share/doc/${PKG_NAME}"
 
 # =============================================================================
@@ -117,6 +118,8 @@ chmod 644 "${ROOT}/usr/share/applications/${PKG_NAME}.desktop"
 # =============================================================================
 cp assets/KorvexLogo-256.png "${ROOT}/usr/share/icons/hicolor/256x256/apps/${PKG_NAME}.png"
 cp assets/KorvexLogo-128.png "${ROOT}/usr/share/icons/hicolor/128x128/apps/${PKG_NAME}.png"
+# 512 px para pantallas HiDPI (al 200 % el de 256 se veía pixelado en el menú)
+cp korvex/resources/logo.png "${ROOT}/usr/share/icons/hicolor/512x512/apps/${PKG_NAME}.png"
 
 # =============================================================================
 # Copyright

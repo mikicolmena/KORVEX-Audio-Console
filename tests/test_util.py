@@ -39,3 +39,17 @@ def test_version_tuple():
     assert version_tuple("v2.0.0") > version_tuple("1.99.99")
     assert version_tuple("1.6.0-beta") == (1, 6, 0)
     assert version_tuple("") == (0,)
+
+
+def test_log_once_forgets_oldest(monkeypatch):
+    from korvex import log as klog
+    printed = []
+    monkeypatch.setattr(klog, "log", lambda tag, msg: printed.append(msg))
+    monkeypatch.setattr(klog, "_logged_once", type(klog._logged_once)())
+    monkeypatch.setattr(klog, "LOG_ONCE_MAX", 3)
+    for m in ("a", "b", "a", "c", "a", "d"):      # «a» se repite: se recuerda
+        klog.log_once("T", m)
+    assert printed == ["a", "b", "c", "d"]        # sin repetir «a»
+    klog.log_once("T", "a")                       # sigue recordado (era reciente)
+    klog.log_once("T", "b")                       # el más antiguo: se olvidó
+    assert printed == ["a", "b", "c", "d", "b"]

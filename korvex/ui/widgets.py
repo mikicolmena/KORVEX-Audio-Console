@@ -93,6 +93,7 @@ class LabeledSlider(QWidget):
         lbl = QLabel(label); lbl.setObjectName("SettingHint"); lbl.setFixedWidth(70)
         self.slider = no_wheel(QSlider(Qt.Orientation.Horizontal))
         self.slider.setObjectName("AppFader")
+        self.slider.setAccessibleName(label)          # lectores de pantalla
         self.slider.setRange(lo // step, hi // step); self.slider.setMaximumWidth(340)
         self.value_lbl = QLabel(""); self.value_lbl.setObjectName("AppVolValue")
         self.value_lbl.setFixedWidth(60)

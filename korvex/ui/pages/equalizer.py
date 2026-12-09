@@ -158,6 +158,8 @@ class BandSlider(QWidget):
         self.slider.setMinimumHeight(170)
         self.slider.setTickPosition(QSlider.TickPosition.NoTicks)
         self.slider.setToolTip(hint)
+        self.slider.setAccessibleName(f"{freq / 1000:g} kHz" if freq >= 1000 else f"{int(freq)} Hz")
+        self.slider.setAccessibleDescription(hint)
         self.freq_lbl = QLabel(f"{freq / 1000:g}" if freq >= 1000 else f"{int(freq)}")
         self.freq_lbl.setObjectName("EqBandFreq")
         self.freq_lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
