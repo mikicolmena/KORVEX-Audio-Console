@@ -168,8 +168,8 @@ class ChannelsMixin:
 
     @pyqtSlot(str, str, int)
     def channel_action(self, action, channel, value=-1):
-        """Atajos, --action y bandeja: "mute", "up", "down" o "set" (con
-        `value` 0-100) sobre un canal (por nombre visible o sink); canal "*" +
+        """Atajos, --action y bandeja: "mute", "up", "down", "set" (con `value`
+        0-100), "eq" o "night" sobre un canal (por nombre visible o sink); canal "*" +
         "mute" = mutear/desmutear todos. Avisa del resultado (action_feedback)."""
         sinks = list(self._channel_volumes)
         if channel == "*" and action == "mute":
@@ -182,6 +182,10 @@ class ChannelsMixin:
             log("ACTION", f"canal desconocido: {channel!r}"); return
         names = self._channel_descriptions()
         sn = targets[0]
+        if action == "eq":
+            self._channel_eq_toggle(sn, names.get(sn, sn)); return
+        if action == "night":
+            self._channel_night_toggle(sn, names.get(sn, sn)); return
         if action == "mute":
             if channel == "*":
                 new = not all(self._channel_mutes.get(t, False) for t in targets)
@@ -222,6 +226,7 @@ class ChannelsMixin:
                     if "eq" in changes: c["eq"] = clean_eq(changes["eq"])
                     if "eq_pro" in changes: c["eq_pro"] = clean_eq_pro(changes["eq_pro"])
                     if changes.get("eq_mode") in EQ_MODES: c["eq_mode"] = changes["eq_mode"]
+                    if "night" in changes: c["night"] = bool(changes["night"])
                     break
             self._save_config()
             # Si su filtro había fallado, al tocar el EQ se vuelve a probar
@@ -232,6 +237,26 @@ class ChannelsMixin:
         except Exception as e:
             log("ERROR", f"set_channel_eq_settings: {e}")
         finally: self._unlock()
+
+    @pyqtSlot(str, bool)
+    def set_eq_bypass(self, key, on):
+        """«Comparar»: quita el EQ de un canal (o del micro, key "mic") mientras
+        dure, en directo y sin tocar lo guardado."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            self._apply_eq_bypass(key, bool(on))
+        except Exception as e:
+            log("ERROR", f"set_eq_bypass: {e}")
+        finally: self._unlock()
+
+    def _apply_eq_bypass(self, key: str, on: bool):
+        if on == (key in self._eq_bypass): return
+        if on: self._eq_bypass.add(key)
+        else: self._eq_bypass.discard(key)
+        if key == "mic":
+            self._sync_mic(self.pulse.source_list(), time.time())
+        else:
+            self._sync_channel_links(only=key)
 
     @pyqtSlot(str)
     def add_channel(self, visible_name):
@@ -313,6 +338,7 @@ class ChannelsMixin:
                                        if c.get("sink_name") != sink_name]
             self._channel_volumes.pop(sink_name, None)
             self._channel_mutes.pop(sink_name, None)
+            self._eq_bypass.discard(sink_name); self._fx_broken.discard(sink_name)
             self._save_config()
             self.operation_finished.emit(True, tr("Canal borrado"))
         except Exception as e:

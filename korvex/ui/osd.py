@@ -17,6 +17,10 @@ from korvex.ui.widgets import PeakMeter
 def feedback_text(info: dict) -> tuple:
     """Respuesta del motor -> (texto, porcentaje o None, icono)."""
     kind = info.get("kind")
+    if kind == "text":          # ya traducido en el motor (atajos de micro, salida…)
+        pct = info.get("percent")
+        return (str(info.get("text") or ""), None if pct is None else int(pct),
+                str(info.get("icon") or "audio-volume-high"))
     if kind == "mic":
         muted = bool(info.get("mute"))
         return (tr("Micrófono silenciado") if muted else tr("Micrófono activo"), None,

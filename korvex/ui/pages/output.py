@@ -19,6 +19,7 @@ class OutputPage(QWidget):
     second_volume_requested = pyqtSignal(int)
     delay_requested = pyqtSignal(str, int)          # ("main"|"second", ms)
     route_requested = pyqtSignal(str, str)          # (sink del canal, ruta)
+    limiter_requested = pyqtSignal(bool)
     ROUTE_LABELS = (("both", N_("Las dos salidas")), ("main", N_("Solo la principal")),
                     ("second", N_("Solo la segunda")))
 
@@ -53,6 +54,24 @@ class OutputPage(QWidget):
         self.main_delay = LabeledSlider(tr("Retardo"), 0, 500, 10, "ms")
         self.main_delay.committed.connect(lambda ms: self.delay_requested.emit("main", ms))
         l.addWidget(self.main_delay)
+
+        # ---- Limitador de protección (desactivado de fábrica) ----
+        lim = QFrame(); lim.setObjectName("ChannelStrip")
+        ll = QVBoxLayout(lim); ll.setContentsMargins(24, 20, 24, 20); ll.setSpacing(8)
+        self.chk_limiter = QCheckBox(tr("🛡️  Limitador de protección"))
+        self.chk_limiter.toggled.connect(self.limiter_requested)
+        ll.addWidget(self.chk_limiter)
+        self.lbl_limiter = QLabel(tr("Ningún pico pasa del máximo: evita los golpes de volumen y "
+                                     "que el sonido se rompa (por ejemplo, con el ecualizador muy "
+                                     "subido). No cambia nada mientras el sonido es normal. Vale "
+                                     "para las dos salidas."))
+        self.lbl_limiter.setObjectName("SettingHint"); self.lbl_limiter.setWordWrap(True)
+        self.lbl_limiter.setContentsMargins(32, 0, 0, 0)
+        ll.addWidget(self.lbl_limiter)
+        self.lbl_limiter_warn = QLabel(); self.lbl_limiter_warn.setObjectName("DangerWarn")
+        self.lbl_limiter_warn.setWordWrap(True); self.lbl_limiter_warn.hide()
+        ll.addWidget(self.lbl_limiter_warn)
+        l.addWidget(lim)
 
         # ---- Segunda salida ----
         card = QFrame(); card.setObjectName("ChannelStrip")
@@ -151,6 +170,21 @@ class OutputPage(QWidget):
             self.lbl_fallback.show()
         else:
             self.lbl_fallback.hide()
+
+        lim = state.limiter or {}
+        on = bool(lim.get("enabled"))
+        if self.chk_limiter.isChecked() != on:
+            self.chk_limiter.blockSignals(True); self.chk_limiter.setChecked(on)
+            self.chk_limiter.blockSignals(False)
+        ok = state.fx_supported and state.dynamics_supported
+        self.chk_limiter.setEnabled(ok or on)
+        warn = ""
+        if not ok:
+            warn = tr("Necesita PipeWire y el paquete swh-plugins.")
+        elif on and lim.get("failed"):
+            warn = tr("⚠️  El limitador ha fallado y la salida suena sin él. Desactívalo y vuelve "
+                      "a activarlo para probar otra vez.")
+        self.lbl_limiter_warn.setText(warn); self.lbl_limiter_warn.setVisible(bool(warn))
 
         sc = state.second_output or {}
         enabled = bool(sc.get("enabled"))

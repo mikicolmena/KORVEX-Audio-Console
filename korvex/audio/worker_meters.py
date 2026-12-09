@@ -6,6 +6,7 @@ from typing import Dict, Optional
 from PyQt6.QtCore import pyqtSlot
 
 from korvex.audio.peaks import PeakReader
+from korvex.audio.spectrum import SpectrumReader, available as spectrum_available
 from korvex.audio.tools import HAS_PAREC
 
 
@@ -20,8 +21,11 @@ class MetersMixin:
         """Qué vúmetros se leen: "channels" (Mezclador), "apps" (Aplicaciones)
         u "off" (ventana oculta/minimizada u otra pestaña). Cada vúmetro es un
         parec con 50 lecturas/s: solo se leen los que se están viendo."""
-        if mode not in ("channels", "apps", "mic", "off") or mode == self._meter_mode: return
+        if mode == self._meter_mode: return
+        if mode not in ("channels", "apps", "mic", "off") and not mode.startswith("eq:"): return
         old, self._meter_mode = self._meter_mode, mode
+        # "eq:<canal o mic>": el analizador de espectro de esa pista
+        self._sync_spectrum()
         # Lo que deja de verse: se para y se pone a 0 (que al volver no se vea
         # el último nivel congelado). El lector del ducking sigue siempre.
         zero = {}
@@ -43,6 +47,30 @@ class MetersMixin:
                 for sn in list(self._channel_volumes):
                     if self._sink_exists(sn): self._start_peak_reader(sn)
             # los de apps arrancan en el siguiente sondeo (_sync_app_meters)
+
+    def _spectrum_device(self, key: str) -> str:
+        if key == "mic":
+            # Lo que entra por el micro (antes del ecualizador); la curva
+            # «con EQ» la calcula la página
+            src = self._mic_cfg()["source"]
+            if not src and self.pulse:
+                try: src = self.pulse.server_info().default_source_name or ""
+                except Exception: src = ""
+            return src
+        return f"{key}.monitor" if key else ""
+
+    def _sync_spectrum(self):
+        """Arranca/para el analizador según lo que se ve."""
+        mode = self._meter_mode
+        dev = self._spectrum_device(mode[3:]) if mode.startswith("eq:") else ""
+        if not (spectrum_available() and self._running and not self._reconnecting):
+            dev = ""
+        cur = self._spectrum
+        if cur is not None and (cur.device != dev or not cur.is_alive()):
+            if cur.device == dev and time.time() - cur.started_at < 5.0: return   # parec murió hace nada
+            cur.stop(); self._spectrum = cur = None
+        if dev and cur is None:
+            self._spectrum = SpectrumReader(dev); self._spectrum.start()
 
     @pyqtSlot(bool)
     def set_meters_enabled(self, enabled: bool):
@@ -96,10 +124,17 @@ class MetersMixin:
     def _stop_all_peak_readers(self):
         for sn in list(self._peak_readers.keys()):
             self._stop_peak_reader(sn)
+        if self._spectrum is not None:
+            self._spectrum.stop(); self._spectrum = None
 
     @pyqtSlot()
     def _emit_peaks(self):
         if not self._running or self._stopping or self._reconnecting: return
+        if self._spectrum is not None:
+            bands = self._spectrum.bands()
+            if bands is not None:
+                try: self.spectrum_updated.emit(bands)
+                except Exception: pass
         with self._peak_lock:
             snapshot = {k: v for k, v in self._peak_cache.items() if not k.startswith("duck:")}
         for sn in list(snapshot.keys()):

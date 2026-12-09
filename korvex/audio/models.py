@@ -13,6 +13,8 @@ class ChannelInfo:
     eq_pro: list = field(default_factory=lambda: [0.0] * 10)    # 31 Hz … 16 kHz (dB)
     eq_mode: str = "simple"                                      # cuál suena: "simple" o "pro"
     eq_failed: bool = False   # el filtro falló varias veces: suena sin ecualizar
+    eq_bypass: bool = False   # «Comparar»: EQ quitado un momento (no se guarda)
+    night: bool = False       # modo noche: compresor + limitador
 
     def active_eq(self) -> list:
         return list(self.eq_pro) if self.eq_mode == "pro" else list(self.eq)
@@ -42,6 +44,8 @@ class AppState:
     fx_supported: bool = False                       # filtros (EQ/micro) disponibles
     pitch_supported: bool = False                    # plugin rubberband instalado
     noise_supported: bool = False                    # puerta de ruido (swh-plugins) instalada
+    dynamics_supported: bool = False                 # compresores/limitador (swh-plugins)
+    limiter: dict = field(default_factory=dict)      # {"enabled", "active", "failed"}
     processes: List[ProcessInfo] = field(default_factory=list)
     physical_sinks: List[Dict[str, str]] = field(default_factory=list)
     current_output_sink: str = ""        # salida que suena AHORA

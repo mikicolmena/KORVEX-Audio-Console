@@ -68,7 +68,7 @@ EN = {
     "Medios": "Mids",
     "Agudos": "Treble",
     "Ecualizador": "Equalizer",
-    "Restablecer": "Reset",
+    "Restablecer (todo a 0)": "Reset (all to 0)",
     "Confirmar borrado": "Confirm deletion",
     "<b>¿Borrar el canal «{name}»?</b>": "<b>Delete the channel “{name}”?</b>",
     "Todas las aplicaciones asignadas a este canal se moverán a <b>System</b>. "
@@ -175,7 +175,7 @@ EN = {
     "KORVEX. Si no lo tienes: sudo apt install swh-plugins":
         "Noise reduction needs the swh-plugins package, which is installed together with "
         "KORVEX. If you don't have it: sudo apt install swh-plugins",
-    "Ecualizador de voz": "Voice equalizer",
+    "Ecualizador y compresor de voz": "Voice equalizer and compressor",
     "Estilo": "Style",
     "Personalizado": "Custom",
     "Cambio de voz": "Voice changer",
@@ -401,7 +401,7 @@ EN = {
     "Más graves": "More bass",
     "Más agudos": "More treble",
     "Voces más claras": "Clearer voices",
-    "Modo noche (menos graves)": "Night mode (less bass)",
+    "Menos graves": "Less bass",
     "Música (graves y agudos)": "Music (bass and treble)",
     "Juegos (pasos y detalles)": "Games (footsteps and details)",
     "Podcast (clara y limpia)": "Podcast (clear and clean)",
@@ -433,10 +433,11 @@ EN = {
     "Activo (modo simple).": "On (simple mode).",
     "Volumen de {name}": "{name} volume",
     # Filtros que fallan (contramedidas)
-    "La reducción de ruido y el cambio de voz del micrófono han fallado y se han desactivado "
-    "para que KORVEX Mic siga funcionando. Se volverán a probar cuando los cambies.":
-        "The microphone's noise reduction and voice changer failed and were turned off so "
-        "KORVEX Mic keeps working. They will be tried again when you change them.",
+    "La reducción de ruido, el compresor y el cambio de voz del micrófono han fallado y se "
+    "han desactivado para que KORVEX Mic siga funcionando. Se volverán a probar cuando los "
+    "cambies.":
+        "The microphone's noise reduction, compressor and voice changer failed and were turned "
+        "off so KORVEX Mic keeps working. They will be tried again when you change them.",
     "KORVEX Mic no consigue arrancar. Se seguirá intentando cada minuto.":
         "KORVEX Mic can't start. It will keep trying every minute.",
     "El ecualizador de «{name}» ha fallado y se ha desactivado para que el canal siga sonando. "
@@ -455,4 +456,83 @@ EN = {
     "Cámbialos para volver a probar.":
         "⚠️  “KORVEX Mic” works, but without noise reduction or voice changer: they were "
         "failing. Change them to try again.",
+    # Atajos nuevos (1.11)
+    "quitar / poner su ecualizador": "turn its equalizer off / on",
+    "modo noche del canal": "the channel's night mode",
+    "subir / bajar el micrófono": "raise / lower the microphone",
+    "ruido, compresor o ecualizador del micro": "mic noise reduction, compressor or equalizer",
+    "oírte / dejar de oírte": "hear yourself / stop",
+    "limitador de la salida / ducking": "output limiter / ducking",
+    "siguiente salida de audio": "next audio output",
+    "activado": "on",
+    "desactivado": "off",
+    "{name}: modo noche {state}": "{name}: night mode {state}",
+    "Ducking {state}": "Ducking {state}",
+    "Salida: {name}": "Output: {name}",
+    "{name}: no tiene ecualizador": "{name}: no equalizer set",
+    "{name}: ecualizador quitado": "{name}: equalizer off",
+    "{name}: ecualizador puesto": "{name}: equalizer on",
+    "Falta el paquete swh-plugins": "The swh-plugins package is missing",
+    "KORVEX Mic está desactivado": "KORVEX Mic is off",
+    "Reducción de ruido {state}": "Noise reduction {state}",
+    "El ducking no está configurado (Ajustes)": "Ducking is not set up (Settings)",
+    "Micrófono: no tiene ecualizador": "Microphone: no equalizer set",
+    "Micrófono: ecualizador quitado": "Microphone: equalizer off",
+    "Micrófono: ecualizador puesto": "Microphone: equalizer on",
+    "Compresor de voz {state}": "Voice compressor {state}",
+    "No hay ninguna salida de audio": "There is no audio output",
+    "Oírte: {state}": "Hear yourself: {state}",
+    "Limitador {state}": "Limiter {state}",
+    "El limitador de la salida ha fallado y se ha desactivado para que no te quedes sin "
+    "sonido. Se volverá a probar cuando lo actives de nuevo.":
+        "The output limiter failed and was turned off so you don't lose sound. It will be "
+        "tried again when you turn it back on.",
+    "Micrófono: subir volumen": "Microphone: volume up",
+    "Micrófono: bajar volumen": "Microphone: volume down",
+    "Micrófono: reducción de ruido sí / no": "Microphone: noise reduction on / off",
+    "Micrófono: compresor de voz sí / no": "Microphone: voice compressor on / off",
+    "Micrófono: ecualizador sí / no": "Microphone: equalizer on / off",
+    "Micrófono: oírte sí / no": "Microphone: hear yourself on / off",
+    "Limitador de la salida sí / no": "Output limiter on / off",
+    "Ducking sí / no": "Ducking on / off",
+    "Pasar a la siguiente salida de audio": "Switch to the next audio output",
+    "{name}: ecualizador sí / no": "{name}: equalizer on / off",
+    "{name}: modo noche sí / no": "{name}: night mode on / off",
+    # Ecualizador: comparar, analizador, más opciones, modo noche
+    "🎧  Comparar": "🎧  Compare",
+    "Quita el ecualizador mientras esté pulsado, para oír la diferencia. No se pierde ningún "
+    "ajuste.":
+        "Turns the equalizer off while pressed, so you can hear the difference. No setting "
+        "is lost.",
+    "Ver el sonido en vivo": "Show live sound",
+    "Dibuja detrás de la curva lo que está sonando: la zona gris es lo que entra y la línea, "
+    "cómo queda con el ecualizador.":
+        "Draws what is playing behind the curve: the grey area is what comes in and the line "
+        "is how it sounds with the equalizer.",
+    "Más opciones": "More options",
+    "Copiar este ajuste a": "Copy this setting to",
+    "✓  Copiado a «{name}».": "✓  Copied to “{name}”.",
+    "🗜️  Compresor de voz": "🗜️  Voice compressor",
+    "🌙  Modo noche": "🌙  Night mode",
+    "Necesita el paquete swh-plugins.": "Needs the swh-plugins package.",
+    "Tu voz llega siempre al mismo nivel, hables flojo o fuerte.":
+        "Your voice always arrives at the same level, whether you speak softly or loudly.",
+    "Iguala el volumen: baja las explosiones y los gritos y sube los diálogos. Ideal de noche "
+    "o con el volumen bajo.":
+        "Evens out the volume: explosions and shouting go down and dialogue goes up. Ideal "
+        "at night or at low volume.",
+    "Compresor de voz activado.": "Voice compressor on.",
+    # Limitador
+    "🛡️  Limitador de protección": "🛡️  Protection limiter",
+    "Ningún pico pasa del máximo: evita los golpes de volumen y que el sonido se rompa (por "
+    "ejemplo, con el ecualizador muy subido). No cambia nada mientras el sonido es normal. "
+    "Vale para las dos salidas.":
+        "No peak goes over the maximum: it prevents sudden volume blasts and distorted sound "
+        "(for example, with the equalizer turned up a lot). Normal sound is left untouched. "
+        "It applies to both outputs.",
+    "Necesita PipeWire y el paquete swh-plugins.": "Needs PipeWire and the swh-plugins package.",
+    "⚠️  El limitador ha fallado y la salida suena sin él. Desactívalo y vuelve a activarlo "
+    "para probar otra vez.":
+        "⚠️  The limiter failed and the output plays without it. Turn it off and on again to "
+        "try once more.",
 }

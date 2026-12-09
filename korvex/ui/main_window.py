@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
     meter_mode_changed = pyqtSignal(str)
     channel_action_requested = pyqtSignal(str, str, int)    # (acción, canal, valor o -1)
     mic_mute_requested = pyqtSignal()
+    global_action_requested = pyqtSignal(str)               # "mic:up", "limiter"…
 
     def __init__(self):
         super().__init__()
@@ -110,6 +111,9 @@ class MainWindow(QMainWindow):
         self.eq_page = EqualizerPage()
         self.eq_page.channel_eq_requested.connect(self.worker.set_channel_eq_settings)
         self.eq_page.mic_changed.connect(self.worker.set_mic)
+        self.eq_page.eq_bypass_requested.connect(self.worker.set_eq_bypass)
+        self.eq_page.analyzer_changed.connect(self._sync_meters)
+        self.worker.spectrum_updated.connect(self.eq_page.on_spectrum)
         self.channels_page.open_equalizer.connect(self.open_equalizer)
         self.stack.addWidget(self.channels_page)
         self.stack.addWidget(self.eq_page)
@@ -131,6 +135,7 @@ class MainWindow(QMainWindow):
         self.worker.state_updated.connect(self._sync_shortcuts)
         self.channel_action_requested.connect(self.worker.channel_action)
         self.mic_mute_requested.connect(self.worker.toggle_mic_mute)
+        self.global_action_requested.connect(self.worker.global_action)
         self.worker.action_feedback.connect(self._on_action_feedback)
         self.worker.state_updated.connect(self.tray.update_state)
         self.worker.peaks_updated.connect(self.channels_page.on_peaks_updated)
@@ -151,6 +156,7 @@ class MainWindow(QMainWindow):
         self.output_page.second_volume_requested.connect(self.worker.set_second_volume)
         self.output_page.delay_requested.connect(self.worker.set_output_delay)
         self.output_page.route_requested.connect(self.worker.set_channel_route)
+        self.output_page.limiter_requested.connect(self.worker.set_limiter)
         self.thread.started.connect(self.worker.start)
         self.thread.start()
         self._update_tray()
@@ -178,6 +184,8 @@ class MainWindow(QMainWindow):
                 self.show_from_tray()
         elif act.kind == "mic_mute":
             self.mic_mute_requested.emit()
+        elif act.kind == "global":
+            self.global_action_requested.emit(act.channel)
         else:
             self.channel_action_requested.emit(act.kind, act.channel,
                                                -1 if act.value is None else act.value)
@@ -203,13 +211,24 @@ class MainWindow(QMainWindow):
         self._shortcut_channels = chans
         actions = {"show": tr("Mostrar u ocultar KORVEX"),
                    "mute:*": tr("Mutear / desmutear todos los canales"),
-                   "mic:mute": tr("Micrófono: mutear / desmutear")}
+                   "mic:mute": tr("Micrófono: mutear / desmutear"),
+                   "mic:up": tr("Micrófono: subir volumen"),
+                   "mic:down": tr("Micrófono: bajar volumen"),
+                   "mic:noise": tr("Micrófono: reducción de ruido sí / no"),
+                   "mic:comp": tr("Micrófono: compresor de voz sí / no"),
+                   "mic:eq": tr("Micrófono: ecualizador sí / no"),
+                   "mic:monitor": tr("Micrófono: oírte sí / no"),
+                   "limiter": tr("Limitador de la salida sí / no"),
+                   "duck": tr("Ducking sí / no"),
+                   "output:next": tr("Pasar a la siguiente salida de audio")}
         for sn in state.channel_order:
             name = chans.get(sn)
             if not name: continue
             actions[f"mute:{sn}"] = tr("{name}: mutear / desmutear", name=name)
             actions[f"up:{sn}"] = tr("{name}: subir volumen", name=name)
             actions[f"down:{sn}"] = tr("{name}: bajar volumen", name=name)
+            actions[f"eq:{sn}"] = tr("{name}: ecualizador sí / no", name=name)
+            actions[f"night:{sn}"] = tr("{name}: modo noche sí / no", name=name)
         self.shortcuts.sync(actions)   # si falla queda en el log; se reintenta al cambiar los canales
 
     # ---------------- Actualizaciones ----------------
@@ -277,6 +296,10 @@ class MainWindow(QMainWindow):
             if page is self.channels_page: mode = "channels"
             elif page is self.apps_page: mode = "apps"
             elif page is self.mic_page: mode = "mic"
+            elif page is self.eq_page:
+                # Analizador de espectro de la pista elegida (si está activado)
+                key = self.eq_page.spectrum_key()
+                if key: mode = f"eq:{key}"
         if mode != self._meter_mode:
             self._meter_mode = mode
             self.meter_mode_changed.emit(mode)

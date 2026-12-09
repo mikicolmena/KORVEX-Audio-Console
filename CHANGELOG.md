@@ -3,6 +3,67 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.0] — 2026-12-09 · Modo noche, compresor de voz, limitador, analizador y más atajos
+
+Todo lo opcional viene **desactivado de fábrica**.
+
+#### Novedades
+
+- **📈 Analizador en vivo en el Ecualizador.** Activa *Ver el sonido en vivo* y detrás de la curva se dibuja lo que está sonando en esa pista:
+  - La zona gris es lo que entra.
+  - La línea es cómo queda con tu ecualizador.
+  - Así se ve qué frecuencias hay que tocar.
+  - Solo trabaja mientras miras la página; la opción se recuerda.
+  - Usa `python3-numpy`, que el `.deb` instala solo.
+- **🎧 Comparar.** Un botón en el Ecualizador que quita el ecualizador mientras está pulsado, para oír la diferencia.
+  - Va en directo, sin cortes y sin perder ningún ajuste.
+  - Se suelta solo al mover una banda, cambiar de pista o salir de la página.
+- **Copiar el ajuste a otra pista.** En el nuevo botón **⋯**, junto a *Restablecer*. Copia los dos ecualizadores y el modo que suena; no añade botones a la página.
+- **🌙 Modo noche (por canal).** Iguala el volumen: baja las explosiones y los gritos y sube los diálogos.
+  - Medido en PipeWire: la diferencia entre lo flojo y lo fuerte pasa de 30 dB a 14 dB.
+  - Es un compresor más un limitador, en estéreo enlazado: un pico en un lado no desplaza el sonido.
+  - Se activa debajo de las bandas del Ecualizador.
+- **🗜️ Compresor de voz (micrófono).** Tu voz llega a Discord u OBS siempre al mismo nivel, hables flojo o fuerte. Se activa en el Ecualizador, con la pista del micro.
+- **🛡️ Limitador de protección (Salida Maestra).**
+  - Ningún pico pasa de −1 dB: evita los golpes de volumen y que el sonido se rompa. Medido: con el ecualizador a +12 dB, de +3 dB, saturando, a −1 dB.
+  - No toca el sonido normal y vale para las dos salidas.
+  - Con retardo de sincronización, el retardo va dentro del mismo filtro.
+- **⌨️ Todos los atajos posibles.** Además de los de siempre:
+  - Por canal: `eq:Canal` (quitar o poner su ecualizador) y `night:Canal` (modo noche).
+  - Micrófono: `mic:up` y `mic:down` (volumen), `mic:noise` (reducción de ruido), `mic:comp` (compresor), `mic:eq` (ecualizador) y `mic:monitor` (oírte).
+  - Generales: `limiter` (limitador), `duck` (ducking) y `output:next` (pasar a la siguiente salida, por ejemplo de cascos a altavoces).
+  - Todos aparecen en KDE (Preferencias del sistema → Atajos) y funcionan con `--action` y con el aviso en pantalla.
+
+#### Mejoras
+
+- El ecualizador del micro y el modo noche usan el mismo mecanismo de seguridad que la 1.10.2: si el filtro falla, el sonido sigue sin él y se avisa una vez. El limitador de salida, igual: si falla, la salida vuelve al enlace normal.
+- El estilo de ecualizador «Modo noche (menos graves)» pasa a llamarse **«Menos graves»**, para no confundirlo con el nuevo modo noche.
+- La tarjeta del micrófono se llama ahora «Ecualizador y compresor de voz» e indica si el compresor está activo.
+- Los menús desplegables tienen el estilo oscuro de la app.
+
+#### Desarrollo
+
+- `FilterProcess` escribe el grafo a mano: entradas y salidas explícitas, y cadenas `_l` y `_r` en estéreo. Se le puede pedir un compresor (`night` o `voice`), un limitador o un retardo, y puede funcionar sin ecualizador (para la salida).
+- Archivos nuevos:
+  - `korvex/audio/spectrum.py`: el analizador.
+  - `korvex/audio/worker_actions.py`: los atajos nuevos.
+- Señal nueva `spectrum_updated` y modo de vúmetros `eq:<pista>`.
+- Extra de pip `analyzer` (numpy). El `.deb` recomienda `python3-numpy`.
+- Pruebas nuevas (530 en total):
+  - Grafos estéreo y mono.
+  - Modo noche, Comparar, limitador y la vuelta al enlace normal si falla.
+  - Compresor de voz.
+  - Todos los atajos.
+  - Calibración del analizador: un tono de 1 kHz aparece en su sitio y a su nivel.
+  - Página Ecualizador y Salida Maestra.
+- Probado en vivo en un PipeWire aislado:
+  - Modo noche y limitador medidos con tonos.
+  - Comparar, sin reiniciar el filtro.
+  - `output:next` con el limitador puesto.
+  - Compresor del micro.
+  - Analizador: un tono de 1 kHz se ve en 1010 Hz a −11 dBFS, esperado −10,5.
+  - Al parar no queda ningún proceso.
+
 ## [1.10.2] — 2026-12-09 · Contramedidas si falla un filtro y limpieza
 
 #### Mejoras

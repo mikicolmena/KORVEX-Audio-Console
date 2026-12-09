@@ -12,7 +12,9 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 # Para desarrollar: pip install -e ".[dev]"
-dev = ["pyflakes", "pytest"]
+dev = ["pyflakes", "pytest", "numpy"]
+# Analizador de espectro del Ecualizador (el .deb lo trae: python3-numpy)
+analyzer = ["numpy"]
 
 [project.urls]
 Homepage = "https://github.com/mikicolmena/KORVEX-Audio-Console"

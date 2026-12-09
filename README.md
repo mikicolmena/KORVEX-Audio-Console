@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.10.2-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.11.0-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -34,6 +34,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Volumen, mute y vúmetro por app**, además del de su canal
 - **Vúmetros en tiempo real** leídos del propio canal
 - **Ecualizador** para cada canal y para el micro: **simple** (graves, medios, agudos) o **profesional** (10 bandas de 31 Hz a 16 kHz, con la curva de cómo suena y estilos listos)
+- **Analizador en vivo** detrás de la curva del ecualizador, botón **Comparar** para oír con y sin EQ, y **copiar** el ajuste a otra pista
+- **Modo noche** por canal (opcional): baja las explosiones y sube los diálogos
 - **Ducking**: baja la música cuando hablan en Discord
 - **Renombrar, borrar y reordenar** canales (arrastrando)
 
@@ -56,6 +58,7 @@ sin tocar la configuración de audio de tu sistema.
 - **KORVEX Mic**: tu micro como micrófono virtual para Discord, OBS…
 - **Reducción de ruido**: silencia el teclado, el ventilador o la calle mientras no hablas, con intensidad ajustable
 - **Ecualizador de voz** simple o profesional, con estilos (voz de radio, podcast, quitar retumbe…)
+- **Compresor de voz** (opcional): tu voz llega siempre al mismo nivel
 - **Cambio de voz**: sube o baja el tono (con `rubberband-ladspa`)
 - **Oírte** por tus auriculares para comprobar cómo suenas
 
@@ -68,6 +71,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Salida de respaldo**: si tus auriculares Bluetooth se apagan, suena por otro dispositivo y vuelve solo al reconectarlos
 - **Configuración a prueba de cortes** (guardado atómico + copia si se corrompe)
 - **Volumen máximo de seguridad** opcional: ningún canal pasa del tope que elijas
+- **Limitador de protección** opcional en la salida: ningún pico pasa del máximo
+- **Si un filtro falla, el sonido sigue**: el canal vuelve a sonar sin ecualizar y te avisa
 
 </td>
 </tr>
@@ -79,8 +84,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Iconos de cada app** tomados del tema del sistema
 - **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de la **Epic Games Store** (launcher de Epic, Heroic, Legendary o Epic dentro de Lutris/Bottles), con su nombre e icono oficiales; el resto, con el nombre de su `.exe`
 - **Arranque con el sistema** y **bandeja del sistema** (opcional) desde Ajustes
-- **Atajos de teclado globales** (KDE) para mutear o subir/bajar canales y mutear el micro, también dentro de un juego, con **aviso en pantalla** opcional
-- **Órdenes para Stream Deck o macros**: `korvex-audio-console --action set:Gaming:50`, `mute:Discord`, `mic:mute`…
+- **Atajos de teclado globales** (KDE) para todo: canales (volumen, mute, ecualizador, modo noche), micro (mute, volumen, ruido, compresor, oírte), limitador, ducking y cambiar de salida, también dentro de un juego, con **aviso en pantalla** opcional
+- **Órdenes para Stream Deck o macros**: `korvex-audio-console --action set:Gaming:50`, `mute:Discord`, `mic:mute`, `output:next`…
 - **Control rápido desde la bandeja**: mutear cada canal, todo o el micro sin abrir la ventana
 - **Juegos nuevos a su canal**: los juegos de Steam, Epic, GOG, Heroic o Lutris pueden ir solos al canal que elijas
 - **Copia de seguridad**: exporta e importa todos tus ajustes
@@ -149,6 +154,8 @@ sudo apt install ./korvex-audio-console_*_all.deb
 | pulsectl | 23.5 – 24.x | Control de PipeWire/PulseAudio |
 | `pactl`, `parec` | — | Enrutado y vúmetros (`pulseaudio-utils`) |
 | PipeWire o PulseAudio | — | Servidor de audio |
+| `swh-plugins` | — | Reducción de ruido, modo noche, compresor y limitador (opcional) |
+| `python3-numpy` | — | Analizador de espectro del ecualizador (opcional) |
 
 ---
 
@@ -239,14 +246,14 @@ Actívalo en <b>🎙️ Micrófono</b> y elige tu micro real. Después, en Disco
 <details>
 <summary><b>¿Cómo funciona el ecualizador?</b></summary>
 <br>
-En <b>📊 Ecualizador</b> eliges la pista (un canal o KORVEX Mic) y el modo. El <b>simple</b> tiene tres mandos: graves, medios y agudos. El <b>profesional</b> tiene diez bandas, de los graves más profundos (31 Hz, a la izquierda) a los agudos más finos (16 kHz, a la derecha); si pasas el ratón por encima de cada una te dice qué parte del sonido cambia. Arriba ves la curva de cómo va a sonar, y en <i>Estilo</i> tienes ajustes listos (más graves, voces más claras, juegos, modo noche…). Cada modo guarda sus propios ajustes y suena el que esté elegido. La primera vez que pasas al profesional, parte de lo que tenías en el simple para que no cambie el sonido. El botón <b>EQ</b> de cada canal en el Mezclador te lleva directo a su ecualizador. Necesita PipeWire.
+En <b>📊 Ecualizador</b> eliges la pista (un canal o KORVEX Mic) y el modo. El <b>simple</b> tiene tres mandos: graves, medios y agudos. El <b>profesional</b> tiene diez bandas, de los graves más profundos (31 Hz, a la izquierda) a los agudos más finos (16 kHz, a la derecha); si pasas el ratón por encima de cada una te dice qué parte del sonido cambia. Arriba ves la curva de cómo va a sonar, y en <i>Estilo</i> tienes ajustes listos (más graves, voces más claras, juegos…). Con <b>Ver el sonido en vivo</b> se dibuja detrás de la curva lo que está sonando (en gris lo que entra y en una línea cómo queda con el ecualizador). <b>Comparar</b> quita el ecualizador mientras está pulsado, para oír la diferencia. En el botón <b>⋯</b> puedes restablecerlo o copiarlo a otra pista. Debajo de las bandas está el <b>modo noche</b> del canal (o el <b>compresor de voz</b> del micro), desactivados de fábrica. Cada modo guarda sus propios ajustes y suena el que esté elegido. La primera vez que pasas al profesional, parte de lo que tenías en el simple para que no cambie el sonido. El botón <b>EQ</b> de cada canal en el Mezclador te lleva directo a su ecualizador. Necesita PipeWire.
 </details>
 
 <details>
 <summary><b>¿Cómo uso los atajos de teclado?</b></summary>
 <br>
-Actívalos en <b>⚙️ Ajustes → Atajos de teclado</b> y pulsa <b>Elegir teclas…</b>: en <b>Preferencias del sistema → Atajos → KORVEX Audio Console</b> aparecen todas las acciones (mutear cada canal, subir/bajar su volumen, mutear todo, mostrar la ventana) <b>sin ninguna tecla asignada</b>; tú eliges cuáles y KDE avisa si chocan con otro atajo.
-En otros escritorios crea un atajo personalizado que ejecute, por ejemplo, <code>korvex-audio-console --action mute:Gaming</code> (acciones: <code>mute:</code>, <code>up:</code>, <code>down:</code> + nombre del canal; <code>mute:*</code> y <code>show</code>).
+Actívalos en <b>⚙️ Ajustes → Atajos de teclado</b> y pulsa <b>Elegir teclas…</b>: en <b>Preferencias del sistema → Atajos → KORVEX Audio Console</b> aparecen todas las acciones (mutear cada canal, subir/bajar su volumen, su ecualizador y su modo noche, mutear todo, el micro, el limitador, el ducking, cambiar de salida y mostrar la ventana) <b>sin ninguna tecla asignada</b>; tú eliges cuáles y KDE avisa si chocan con otro atajo.
+En otros escritorios crea un atajo personalizado que ejecute, por ejemplo, <code>korvex-audio-console --action mute:Gaming</code> (acciones: <code>mute:</code>, <code>up:</code>, <code>down:</code>, <code>eq:</code>, <code>night:</code> + nombre del canal, <code>set:Canal:50</code>; <code>mute:*</code>, <code>show</code>, <code>mic:mute</code>, <code>mic:up</code>, <code>mic:down</code>, <code>mic:noise</code>, <code>mic:comp</code>, <code>mic:eq</code>, <code>mic:monitor</code>, <code>limiter</code>, <code>duck</code> y <code>output:next</code>).
 </details>
 
 <details>

@@ -6,7 +6,7 @@ from typing import List, Optional
 import pulsectl
 from PyQt6.QtCore import pyqtSlot
 
-from korvex.audio.filters import FilterProcess, eq_is_flat, normalize_eq
+from korvex.audio.filters import FilterProcess, dynamics_available, eq_is_flat, normalize_eq
 from korvex.audio.loopback import LoopbackProcess
 from korvex.audio.util import is_index_error
 from korvex.i18n import tr
@@ -62,9 +62,13 @@ class RoutingMixin:
         for sn in chans:
             want = self._wanted_mixes(sn)
             eq = self._channel_eq(sn)
+            night = self._channel_night(sn) and dynamics_available()
             # Un canal cuyo filtro falla una y otra vez suena sin ecualizar:
             # mejor sin EQ que en silencio
-            use_fx = not eq_is_flat(eq) and self._fx_supported() and sn not in self._fx_broken
+            use_fx = (not eq_is_flat(eq) or night) and self._fx_supported() \
+                and sn not in self._fx_broken
+            # «Comparar»: el EQ a 0 en directo, sin tocar lo guardado
+            live_eq = [0.0] * len(eq) if sn in self._eq_bypass else eq
             for mix, mix_sink in (("master", self.MASTER_SINK_NAME),
                                   ("master2", self.MASTER2_SINK_NAME)):
                 key = f"lb:{sn}->{mix}"
@@ -73,12 +77,14 @@ class RoutingMixin:
                         # Con ecualizador: el enlace es un filtro de PipeWire
                         self._unload_module(key)
                         fx = self._fx.get(key)
+                        # Modo noche: compresor + limitador, después del EQ
                         new = FilterProcess(f"{sn[len(self.CHANNEL_PREFIX):]}_{mix}", sn, True,
-                                            {"target.object": mix_sink}, 2, eq)
+                                            {"target.object": mix_sink}, 2, live_eq,
+                                            comp="night" if night else "", limiter=night)
                         restart = fx is None or fx.structure() != new.structure() \
                             or not fx.alive()
-                        if not restart and fx.eq != normalize_eq(eq) \
-                                and not fx.set_params(eq, 0):
+                        if not restart and fx.eq != normalize_eq(live_eq) \
+                                and not fx.set_params(live_eq, 0):
                             restart = True
                         if restart:
                             if fx: fx.stop()
@@ -122,14 +128,15 @@ class RoutingMixin:
         5 s) y, si se caen una y otra vez, quitar el EQ de ese canal para que
         no se quede en silencio."""
         for key, fx in list(self._fx.items()):
-            if not key.startswith("lb:") or self._fx.get(key) is not fx: continue
+            if not key.startswith(("lb:", "out:")) or self._fx.get(key) is not fx: continue
             if fx.alive():
                 if now - fx.started_at > self.FX_QUICK_DEATH: self._fx_fails.pop(key, None)
                 continue
             if now - fx.started_at <= 5.0: continue
             n = self._note_fx_death(key, fx, now)
             if n >= self.FX_FAIL_LIMIT:
-                self._fx_give_up(key[3:].split("->", 1)[0])
+                if key.startswith("out:"): self._limiter_give_up()
+                else: self._fx_give_up(key[3:].split("->", 1)[0])
             else:
                 log("FX", f"{fx.name}: el filtro se cerró ({n}/{self.FX_FAIL_LIMIT}); se relanza")
                 fx.start()
@@ -148,6 +155,29 @@ class RoutingMixin:
                             "que el canal siga sonando. Se volverá a probar cuando cambies "
                             "su ecualizador.", name=name))
         if retry: self._sync_channel_links(only=sn)
+
+    def _limiter_give_up(self):
+        """El limitador de la salida falla: la salida vuelve al enlace normal
+        (sin limitador) para no quedarse sin sonido."""
+        if self._limiter_broken: return
+        self._limiter_broken = True
+        self._fx_fails = {k: v for k, v in self._fx_fails.items() if not k.startswith("out:")}
+        self._stop_fx("out:")
+        log("FX", "el limitador de la salida falla; la salida sigue sin él")
+        self.notice.emit(tr("El limitador de la salida ha fallado y se ha desactivado para "
+                            "que no te quedes sin sonido. Se volverá a probar cuando lo "
+                            "actives de nuevo."))
+        self._update_output_routing(); self._update_second_routing()
+
+    def _channel_night(self, sink_name: str) -> bool:
+        for c in self.config.get("channels", []):
+            if c.get("sink_name") == sink_name: return bool(c.get("night"))
+        return False
+
+    def _limiter_wanted(self) -> bool:
+        """Limitador de protección en las salidas (desactivado de fábrica)."""
+        return bool(self.config.get("limiter")) and self._fx_supported() \
+            and dynamics_available() and not self._limiter_broken
 
     def _fx_supported(self) -> bool:
         """Los filtros (EQ, micro) necesitan PipeWire con sus herramientas."""
@@ -202,11 +232,31 @@ class RoutingMixin:
         """Mezcla -> dispositivo. Sin retardo: module-loopback (lo de siempre);
         con retardo: pw-loopback. target vacío = quitar el enlace."""
         key = "lb:master->output" if which == "main" else "lb:master2->output"
+        fkey = f"out:{which}"
         link = self._links.get(which)
+        if not target or not self._limiter_wanted():
+            fx = self._fx.pop(fkey, None)
+            if fx: fx.stop()
         if not target:
             self._unload_module(key)
             if link: link.stop(); self._links.pop(which, None)
             return False
+        if self._limiter_wanted():
+            # Con limitador: el enlace es un filtro (que lleva también el retardo)
+            self._unload_module(key)
+            if link: link.stop(); self._links.pop(which, None)
+            new = FilterProcess(f"out_{which}", mix_sink, True, {"target.object": target}, 2,
+                                None, limiter=True, delay_ms=delay_ms)
+            fx = self._fx.get(fkey)
+            if fx is not None and fx.structure() == new.structure() and fx.alive():
+                return True
+            if fx: fx.stop()
+            self._fx.pop(fkey, None)
+            if new.start():
+                self._fx[fkey] = new
+                return True
+            self._limiter_give_up()      # rehace las salidas sin limitador
+            return bool(self._active_output if which == "main" else self._active_second)
         if delay_ms > 0 and self._has_pw_loopback:
             self._unload_module(key)
             if link and link.matches(mix_sink, target, delay_ms) and link.alive():
@@ -374,6 +424,21 @@ class RoutingMixin:
             self._sync_channel_links(only=sink_name)
         except Exception as e:
             log("ERROR", f"set_channel_route: {e}")
+        finally: self._unlock()
+
+    @pyqtSlot(bool)
+    def set_limiter(self, enabled):
+        """Limitador de protección en la salida principal y la segunda."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            self.config["limiter"] = bool(enabled)
+            self._limiter_broken = False
+            self._fx_fails = {k: v for k, v in self._fx_fails.items() if not k.startswith("out:")}
+            self._save_config()
+            self._update_output_routing(); self._update_second_routing()
+            log("OUTPUT", f"Limitador: {'activado' if enabled else 'desactivado'}")
+        except Exception as e:
+            log("ERROR", f"set_limiter: {e}")
         finally: self._unlock()
 
     @pyqtSlot(str)

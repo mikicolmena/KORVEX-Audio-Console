@@ -95,16 +95,24 @@ def test_filter_that_cannot_start_falls_back_to_plain_link(qapp, tmp_path, monke
 def test_mic_drops_plugins_then_backs_off(qapp, tmp_path):
     w, notices = make(qapp, tmp_path)
     fx = DeadFx(0.0)
-    assert w._mic_fx_died(fx, 1.0, 3.0, 5) == (3.0, 5)
-    assert w._mic_fx_died(fx, 2.0, 3.0, 5) == (3.0, 5)
-    assert w._mic_fx_died(fx, 3.0, 3.0, 5) == (0.0, 0)    # sin ruido ni tono
+    w._mic_fx_died(fx, 1.0, True); w._mic_fx_died(fx, 2.0, True)
+    assert not w._mic_safe and not notices
+    w._mic_fx_died(fx, 3.0, True)                         # sin ruido, tono ni compresor
     assert w._mic_safe and len(notices) == 1 and w._mic_retry_at == 0.0
     for t in (4.0, 5.0, 6.0):                             # y aun así se cae
-        w._mic_fx_died(fx, t, 0.0, 0)
+        w._mic_fx_died(fx, t, False)
     assert w._mic_retry_at == 66.0 and len(notices) == 2
     for t in (70.0, 71.0, 72.0):                          # sigue: sin más avisos
-        w._mic_fx_died(fx, t, 0.0, 0)
+        w._mic_fx_died(fx, t, False)
     assert len(notices) == 2
+
+
+def test_mic_without_plugins_backs_off_directly(qapp, tmp_path):
+    w, notices = make(qapp, tmp_path)
+    fx = DeadFx(0.0)
+    for t in (1.0, 2.0, 3.0):
+        w._mic_fx_died(fx, t, False)
+    assert not w._mic_safe and w._mic_retry_at == 63.0 and len(notices) == 1
 
 
 def test_changing_mic_effects_retries(qapp, tmp_path):

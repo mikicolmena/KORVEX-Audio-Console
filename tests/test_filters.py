@@ -70,9 +70,12 @@ def test_pro_eq_has_ten_bands():
     fx = FilterProcess("musica_master", "korvex_ch_musica", True,
                        {"target.object": "korvex_master"}, 2, eq)
     conf = fx._conf()
-    assert conf.count("bq_peaking") == 10 and "bq_lowshelf" not in conf
+    # estéreo: una cadena para cada lado
+    assert conf.count("bq_peaking") == 20 and "bq_lowshelf" not in conf
     assert '"Freq" = 31.0' in conf and '"Freq" = 16000.0' in conf
-    assert '{ output = "b31:Out" input = "b63:In" }' in conf
+    assert '{ output = "b31_l:Out" input = "b63_l:In" }' in conf
+    assert '{ output = "b31_r:Out" input = "b63_r:In" }' in conf
+    assert 'inputs = [ "b31_l:In" "b31_r:In" ]' in conf
     assert len(PRO_FREQS) == 10 and normalize_eq(eq) == [float(g) for g in eq]
     # cambiar de modo (3 <-> 10 bandas) obliga a reiniciar el filtro
     simple = FilterProcess("musica_master", "korvex_ch_musica", True,
@@ -105,3 +108,45 @@ def test_eq_math():
         assert all(abs(a - b) < 1.0 for a, b in
                    zip(response_db(eq, PRO_FREQS), response_db(conv, PRO_FREQS)))
     assert simple_to_pro([0, 0, 0]) == [0.0] * 10
+
+
+def test_night_mode_and_limiter_are_stereo_linked():
+    fx = FilterProcess("musica_master", "korvex_ch_musica", True,
+                       {"target.object": "korvex_master"}, 2, [0, 0, 0], comp="night", limiter=True)
+    conf = fx._conf()
+    assert conf.count("plugin = sc4_1882") == 1 and "sc4m" not in conf   # un solo compresor
+    assert '{ output = "high_l:Out" input = "comp:Left input" }' in conf
+    assert '{ output = "high_r:Out" input = "comp:Right input" }' in conf
+    assert '{ output = "comp:Right output" input = "limit:Input 2" }' in conf
+    assert 'outputs = [ "limit:Output 1" "limit:Output 2" ]' in conf
+    plain = FilterProcess("musica_master", "korvex_ch_musica", True,
+                          {"target.object": "korvex_master"}, 2, [0, 0, 0])
+    assert fx.structure() != plain.structure()      # activar el modo noche reinicia
+
+
+def test_voice_compressor_is_mono_after_eq():
+    fx = FilterProcess("mic", "src", False, {"node.name": "korvex_mic"}, 1, [2, 0, 0],
+                       0, noise=5, comp="voice")
+    conf = fx._conf()
+    assert "plugin = sc4m_1916" in conf
+    assert '{ output = "high:Out" input = "comp:Input" }' in conf
+    assert 'outputs = [ "comp:Output" ]' in conf
+
+
+def test_output_filter_limiter_and_delay_without_eq():
+    fx = FilterProcess("out_main", "korvex_master", True, {"target.object": "alsa_out"}, 2,
+                       None, limiter=True, delay_ms=200)
+    conf = fx._conf()
+    assert "bq_" not in conf and fx.eq == []
+    assert '{ output = "limit:Output 1" input = "delay_l:In" }' in conf
+    assert '"Delay (s)" = 0.2' in conf and '"max-delay" = 1.0' in conf
+    assert fx.set_params(None, 0) is True           # nada que cambiar en directo
+    longer = FilterProcess("out_main", "korvex_master", True, {"target.object": "alsa_out"}, 2,
+                           None, limiter=True, delay_ms=300)
+    assert fx.structure() != longer.structure()
+
+
+def test_empty_graph_is_a_plain_copy():
+    fx = FilterProcess("x", "a", True, {}, 2, None)
+    conf = fx._conf()
+    assert "label = copy" in conf and 'inputs = [ "copy_l:In" "copy_r:In" ]' in conf

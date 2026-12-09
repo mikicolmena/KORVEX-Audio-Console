@@ -80,7 +80,8 @@ SLOTS = ["set_volume(QString,int)", "toggle_mute(QString)", "set_app_volume(QStr
          "set_mic(PyQt_PyObject)", "set_channel_eq_settings(QString,PyQt_PyObject)",
          "set_ducking(PyQt_PyObject)", "set_volume_cap(int)", "reorder_channels(QVariantList)",
          "channel_action(QString,QString,int)", "set_meter_mode(QString)", "start()", "stop()",
-         "toggle_mic_mute()", "set_auto_assign(PyQt_PyObject)"]
+         "toggle_mic_mute()", "set_auto_assign(PyQt_PyObject)", "set_eq_bypass(QString,bool)",
+         "set_limiter(bool)", "global_action(QString)"]
 
 
 @pytest.mark.parametrize("sig", SLOTS)

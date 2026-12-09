@@ -10,12 +10,15 @@ from pulsectl import PulseError
 
 from korvex.apps.identity import pick_principal_stream
 from korvex.apps.resolver import AppResolver
-from korvex.audio.filters import FilterProcess, noise_gate_available, rubberband_available
+from korvex.audio.filters import (
+    FilterProcess, dynamics_available, noise_gate_available, rubberband_available,
+)
 from korvex.audio.loopback import LoopbackProcess
 from korvex.audio.models import AppState, ChannelInfo, ProcessInfo
 from korvex.audio.peaks import PeakReader
 from korvex.audio.tools import HAS_PACTL, HAS_PAREC, HAS_PW_DUMP, HAS_PW_METADATA
 from korvex.audio.util import is_index_error
+from korvex.audio.worker_actions import ActionsMixin
 from korvex.audio.worker_apps import AppsMixin
 from korvex.audio.worker_channels import ChannelsMixin
 from korvex.audio.worker_config import ConfigMixin
@@ -28,10 +31,11 @@ from korvex.i18n import tr
 from korvex.log import log, log_once
 
 
-class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
+class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsMixin,
                   AppsMixin, DuckingMixin, MicMixin, ConfigMixin, QObject):
     state_updated = pyqtSignal(object)
     peaks_updated = pyqtSignal(dict)
+    spectrum_updated = pyqtSignal(list)      # analizador: dBFS de cada zona (ver spectrum.py)
     error_occurred = pyqtSignal(str)
     operation_finished = pyqtSignal(bool, str)
     # Resultado de un atajo, para el aviso en pantalla: {"kind": "channel",
@@ -87,6 +91,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
+        self._spectrum = None                          # SpectrumReader del analizador
         self._original_default_sink_name: Optional[str] = None
         self._active_output: str = ""      # dispositivo físico al que va el Master
         self._active_second: str = ""      # dispositivo de la segunda salida (si suena)
@@ -95,6 +100,8 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         self._fx_fails: Dict[str, int] = {}            # filtro -> caídas seguidas
         self._fx_broken: set = set()                   # canales que suenan sin su EQ
         self._mic_safe = False                         # micro sin plugins LADSPA
+        self._eq_bypass: set = set()                   # «Comparar»: canales (o "mic") sin EQ
+        self._limiter_broken = False                   # el limitador de salida falló
         self._mic_retry_at = 0.0
         self._mic_set_at = 0.0
         self._mic_monitor_target = ""
@@ -451,11 +458,13 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         try: sources = self.pulse.source_list()
         except Exception: sources = []
         self._sync_mic(sources, now)
+        if self._meter_mode.startswith("eq:"): self._sync_spectrum()
         self._sync_ducking(set(raw))
         state.sources = self._physical_sources(sources)
         mic = self._mic_cfg()
         mic["active"] = any(so.name == self.MIC_SOURCE for so in sources)
         mic["fx_safe"] = self._mic_safe     # ruido/tono desactivados porque fallaban
+        mic["eq_bypass"] = "mic" in self._eq_bypass
         # Mute del micro del sistema (para la bandeja cuando no se usa KORVEX Mic)
         dsrc = next((so for so in sources if so.name == (server.default_source_name or "")), None)
         mic["system_mute"] = bool(dsrc.mute) if dsrc is not None else False
@@ -465,6 +474,10 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         state.fx_supported = self._fx_supported()
         state.pitch_supported = rubberband_available()
         state.noise_supported = noise_gate_available()
+        state.dynamics_supported = dynamics_available()
+        state.limiter = {"enabled": bool(self.config.get("limiter")),
+                         "active": any(k.startswith("out:") for k in self._fx),
+                         "failed": self._limiter_broken}
         # En cada sondeo (250 ms): al conectar unos auriculares Bluetooth,
         # WirePlumber los pone por defecto y se lleva allí las apps, que sonarían
         # sin pasar por su canal (sin su volumen) hasta devolverlo a System.
@@ -497,6 +510,8 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
             eqc = self._channel_eq_cfg(sn)
             ci.eq, ci.eq_pro, ci.eq_mode = eqc["eq"], eqc["eq_pro"], eqc["eq_mode"]
             ci.eq_failed = sn in self._fx_broken
+            ci.eq_bypass = sn in self._eq_bypass
+            ci.night = self._channel_night(sn)
         state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")

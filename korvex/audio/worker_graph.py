@@ -43,7 +43,7 @@ class GraphMixin:
         # Conexión nueva (arranque o PipeWire reiniciado): los filtros que
         # fallaban se vuelven a probar
         self._fx_fails.clear(); self._fx_broken.clear()
-        self._mic_safe = False; self._mic_retry_at = 0.0
+        self._mic_safe = False; self._mic_retry_at = 0.0; self._limiter_broken = False
         self._clean_filter_confs()
         try:
             for mod in self.pulse.module_list():

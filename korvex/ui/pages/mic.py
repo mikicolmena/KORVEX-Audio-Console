@@ -81,7 +81,7 @@ class MicPage(QWidget):
         l.addWidget(self.noise_card)
 
         # ---- Ecualizador de voz (en la página Ecualizador) ----
-        self.eq_card, el = self._card(tr("Ecualizador de voz"))
+        self.eq_card, el = self._card(tr("Ecualizador y compresor de voz"))
         self.lbl_eq = QLabel(""); self.lbl_eq.setObjectName("SettingHint")
         self.lbl_eq.setWordWrap(True); el.addWidget(self.lbl_eq)
         erow = QHBoxLayout()
@@ -174,6 +174,7 @@ class MicPage(QWidget):
                      "Ecualizador.")
         else:
             txt = tr("Activo (modo profesional).") if pro else tr("Activo (modo simple).")
+        if m.get("comp"): txt += " " + tr("Compresor de voz activado.")
         self.lbl_eq.setText(txt)
         self.pitch.set_value(m.get("pitch", 0))
         noise_on = bool(m.get("noise_enabled"))

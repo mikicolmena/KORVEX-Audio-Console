@@ -111,6 +111,16 @@ QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1
 QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
 
+QMenu {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; color: {TEXT_MAIN}; }}
+QMenu::item {{ padding: 7px 20px; border-radius: 6px; background: transparent; }}
+QMenu::item:selected {{ background-color: {ACCENT}; color: #FFF; }}
+QMenu::item:disabled {{ color: {TEXT_MUTED}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
+QToolButton#MoreBtn {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 14px; color: {TEXT_MAIN}; font-weight: 700; }}
+QToolButton#MoreBtn:hover {{ background-color: {BORDER_HOVER}; }}
+QToolButton#MoreBtn::menu-indicator {{ image: none; width: 0; }}
+QToolButton#MoreBtn:disabled {{ background-color: {PANEL_BG}; color: {TEXT_MUTED}; }}
+
 QDialog {{ background-color: {APP_BG}; border: 1px solid {BORDER}; border-radius: 12px; }}
 QLineEdit {{ background-color: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px; padding: 10px 14px; color: {TEXT_MAIN}; }}
 QLineEdit:focus {{ border-color: {ACCENT}; }}

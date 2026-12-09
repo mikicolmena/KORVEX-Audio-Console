@@ -15,15 +15,16 @@ korvex/
 ├── prefs.py                 preferencias de la interfaz (ui.json)
 ├── autostart.py             arranque con el sistema
 ├── shortcuts.py             atajos globales (KDE, kglobalaccel)
-├── actions.py               órdenes de los atajos (mute:, up:, set:, mic:mute…)
+├── actions.py               órdenes de los atajos (mute:, up:, set:, eq:, mic:…, output:next…)
 ├── backup.py                exportar / importar los ajustes
 ├── updater.py               actualizaciones desde GitHub Releases
 ├── audio/                   MOTOR DE AUDIO (hilo propio)
 │   ├── worker.py            AudioWorker: arranque, parada, sondeo, reconexión
 │   ├── worker_*.py          una parte del motor por archivo (mixins, ver abajo)
 │   ├── models.py            AppState / ChannelInfo / ProcessInfo (motor -> interfaz)
-│   ├── filters.py           filtros de PipeWire (reducción de ruido, ecualizador, tono)
+│   ├── filters.py           filtros de PipeWire (ruido, ecualizador, compresor, tono, limitador, retardo)
 │   ├── eqmath.py            curva de respuesta del ecualizador y paso simple -> profesional
+│   ├── spectrum.py          analizador de espectro del Ecualizador (parec + numpy)
 │   ├── loopback.py          enlaces con retardo (pw-loopback)
 │   ├── peaks.py             vúmetros (parec)
 │   ├── tools.py             herramientas disponibles (pactl, parec…)
@@ -87,8 +88,9 @@ Cada `worker_*.py` define un mixin y todos comparten estado a través de `self`:
 | `worker_channels.py` | volumen, mute, orden, tope, EQ, crear/borrar/renombrar canales |
 | `worker_apps.py` | volumen y mute por app, asignación de apps a canales (y automática de juegos) |
 | `worker_ducking.py` | ducking |
-| `worker_mic.py` | KORVEX Mic y mutear el micro con un atajo |
-| `worker_meters.py` | qué vúmetros se leen según lo que se ve |
+| `worker_mic.py` | KORVEX Mic (EQ, ruido, compresor de voz, tono) y mutear el micro con un atajo |
+| `worker_actions.py` | atajos sin canal (micro, limitador, ducking, salida) y `eq:`/`night:` de un canal |
+| `worker_meters.py` | qué vúmetros se leen según lo que se ve (y el analizador, modo `eq:<pista>`) |
 | `worker_config.py` | carga saneada y guardado atómico de `config.json` |
 
 Los slots públicos (los que llama la interfaz) llevan `@pyqtSlot(...)` y
@@ -111,14 +113,40 @@ Si todo está a 0 no se crea filtro. Cambiar de modo cambia el número de bandas
 del filtro y obliga a reiniciarlo (un corte de un instante); mover una banda va
 en directo con `pw-cli`.
 
+**Grafo del filtro** (`FilterProcess`): en orden, reducción de ruido, EQ,
+compresor, tono, limitador y retardo; solo lo que esté activado. Con dos canales
+el grafo se escribe a mano (`_l` / `_r`) porque el compresor (`sc4`) y el
+limitador (`fastLookaheadLimiter`) son estéreo y van enlazados: un pico en un
+lado baja los dos y la imagen no se desplaza. El micro es mono (`sc4m`).
+
+- *Modo noche* (`night` en cada canal): compresor + limitador después del EQ.
+  Con el EQ plano también crea el filtro.
+- *Compresor de voz* (`comp` en `mic`).
+- *Limitador de salida* (`limiter`, global): el enlace Master -> dispositivo pasa
+  a ser un filtro (`out:main` / `out:second`) que lleva también el retardo.
+- *Comparar* (`_eq_bypass`, no se guarda): el EQ se pone a 0 en directo con
+  `pw-cli`; lo guardado no cambia.
+
+Todo lo opcional viene desactivado; necesita `swh-plugins` (`dynamics_available()`).
+
+**Analizador**: con el Ecualizador a la vista y el analizador activado
+(`ui.json` → `eq_analyzer`), la ventana pide el modo de vúmetros `eq:<canal|mic>`.
+El worker arranca un `SpectrumReader` (parec en float + FFT de 8192 puntos con
+numpy, 96 zonas logarítmicas) y manda `spectrum_updated` con cada vúmetro. Lo que
+entra es el monitor del canal (antes del EQ); la línea «con EQ» la calcula la
+página sumando la curva (`eqmath.response_db`).
+
 **Si un filtro se cae** (no debería; son contramedidas): cada caída en los
 primeros 30 s cuenta (`_note_fx_death`). Se relanza hasta 3 veces y entonces:
 
-- *Canal*: vuelve al `module-loopback` normal, sin EQ (`_fx_give_up`). Mejor
-  sin ecualizar que en silencio. También pasa si el proceso ni siquiera arranca.
-  Se vuelve a probar al tocar su EQ o al reconectar con PipeWire.
-- *Micro*: primero se quitan los plugins LADSPA (ruido y tono, `_mic_safe`) y,
-  si aun así se cae, se reintenta una vez por minuto.
+- *Canal*: vuelve al `module-loopback` normal, sin EQ ni modo noche
+  (`_fx_give_up`). Mejor sin ecualizar que en silencio. También pasa si el
+  proceso ni siquiera arranca. Se vuelve a probar al tocar su EQ o al reconectar
+  con PipeWire.
+- *Limitador de salida*: la salida vuelve al enlace normal (`_limiter_give_up`).
+  Se vuelve a probar al activarlo de nuevo.
+- *Micro*: primero se quitan los plugins LADSPA (ruido, compresor y tono,
+  `_mic_safe`) y, si aun así se cae, se reintenta una vez por minuto.
 
 El usuario recibe un aviso (`AudioWorker.notice`) una sola vez, en la ventana o
 en la bandeja, y la página Ecualizador o Micrófono lo indica mientras dure.

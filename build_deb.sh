@@ -153,7 +153,8 @@ Depends: python3 (>= 3.10),
          pulseaudio-utils
 Recommends: pipewire-bin,
             rubberband-ladspa,
-            swh-plugins
+            swh-plugins,
+            python3-numpy
 Conflicts: korvex-streamdeck
 Replaces: korvex-streamdeck
 Suggests: wireplumber

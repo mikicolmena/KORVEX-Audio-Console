@@ -13,6 +13,7 @@ UI_DEFAULTS = {"tray_on_close": False, "start_minimized": False,
                "tray_icon": False,               # icono en la bandeja con control rápido
                "shortcuts_enabled": False,       # atajos globales de KDE
                "osd_enabled": False,             # aviso en pantalla al usar un atajo
+               "eq_analyzer": False,             # analizador de espectro en el Ecualizador
                "check_updates": True, "last_update_check": 0.0,
                "language": "auto"}               # "auto" (el del sistema), "es" o "en"
 
