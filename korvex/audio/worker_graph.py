@@ -1,6 +1,6 @@
 """Grafo de audio: módulos de Pulse, sinks de KORVEX y consultas básicas."""
 
-import subprocess, time
+import os, subprocess, time
 
 from korvex.audio.filters import FilterProcess
 from korvex.audio.loopback import LoopbackProcess
@@ -40,6 +40,11 @@ class GraphMixin:
         try: FilterProcess.kill_orphans()
         except Exception as e: log("CLEANUP", f"filtros: {e}")
         self._fx.clear()
+        # Conexión nueva (arranque o PipeWire reiniciado): los filtros que
+        # fallaban se vuelven a probar
+        self._fx_fails.clear(); self._fx_broken.clear()
+        self._mic_safe = False; self._mic_retry_at = 0.0
+        self._clean_filter_confs()
         try:
             for mod in self.pulse.module_list():
                 args = parse_module_args(mod.argument or "")
@@ -57,6 +62,19 @@ class GraphMixin:
                     except Exception as e: log("CLEANUP", f"módulo {mod.index}: {e}")
         except Exception as e:
             log("CLEANUP", f"module_list: {e}")
+
+    @staticmethod
+    def _clean_filter_confs():
+        """Los .conf de filtros de canales que ya no existen se quedaban en la
+        caché para siempre. Con los procesos ya terminados se borran todos (se
+        vuelven a escribir al arrancar cada filtro)."""
+        d = FilterProcess.conf_dir()
+        try: names = os.listdir(d)
+        except OSError: return
+        for n in names:
+            if n.endswith(".conf"):
+                try: os.remove(os.path.join(d, n))
+                except OSError: pass
 
     def _get_sink_by_name(self, name):
         if not self.pulse: return None
@@ -235,7 +253,6 @@ class GraphMixin:
                     if not is_index_error(e): log_once("HAPTICS", f"{si.index}: {e}")
         self._muted_controller_streams &= live
 
-    # ✅ NUEVO: filtrar streams internos del sistema que no son apps de usuario
     def _should_ignore_sink_input(self, si) -> bool:
         """Ignora streams del sistema que no queremos mostrar."""
         try:

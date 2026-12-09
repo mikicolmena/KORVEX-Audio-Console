@@ -111,6 +111,18 @@ Si todo está a 0 no se crea filtro. Cambiar de modo cambia el número de bandas
 del filtro y obliga a reiniciarlo (un corte de un instante); mover una banda va
 en directo con `pw-cli`.
 
+**Si un filtro se cae** (no debería; son contramedidas): cada caída en los
+primeros 30 s cuenta (`_note_fx_death`). Se relanza hasta 3 veces y entonces:
+
+- *Canal*: vuelve al `module-loopback` normal, sin EQ (`_fx_give_up`). Mejor
+  sin ecualizar que en silencio. También pasa si el proceso ni siquiera arranca.
+  Se vuelve a probar al tocar su EQ o al reconectar con PipeWire.
+- *Micro*: primero se quitan los plugins LADSPA (ruido y tono, `_mic_safe`) y,
+  si aun así se cae, se reintenta una vez por minuto.
+
+El usuario recibe un aviso (`AudioWorker.notice`) una sola vez, en la ventana o
+en la bandeja, y la página Ecualizador o Micrófono lo indica mientras dure.
+
 ## Normas del proyecto
 
 - **Todo lo opcional viene desactivado de fábrica**: atajos, bandeja, ducking,

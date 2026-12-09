@@ -19,6 +19,23 @@ def is_installed_package() -> bool:
     return os.path.abspath(sys.argv[0]).startswith("/usr/lib/korvex-audio-console/") \
         and os.path.isfile("/usr/bin/korvex-audio-console")
 
+def updates_dir() -> str:
+    return os.path.expanduser("~/.cache/korvex-audio-console/updates")
+
+
+def clean_update_cache(folder: str = ""):
+    """Borra los .deb descargados. Ya no sirven: o se instalaron (la app se
+    reinició con la versión nueva) o la instalación falló. Antes se quedaban
+    ahí para siempre, uno por actualización."""
+    folder = folder or updates_dir()
+    try: names = os.listdir(folder)
+    except OSError: return
+    for n in names:
+        if n.endswith(".deb"):
+            try: os.remove(os.path.join(folder, n))
+            except OSError: pass
+
+
 class UpdateChecker(QObject):
     """Consulta la última release en GitHub y descarga/instala su .deb.
     Todo asíncrono (QNetworkAccessManager / QProcess): la interfaz no se
@@ -40,6 +57,7 @@ class UpdateChecker(QObject):
         self._dl_reply = None
         self._proc = None
         self.latest: dict = {}
+        clean_update_cache()
 
     def busy(self) -> bool:
         """Descargando o instalando."""
@@ -124,7 +142,7 @@ class UpdateChecker(QObject):
         if not info.get("sha256") or digest != info["sha256"]:
             self.install_finished.emit(False, tr("El archivo descargado no coincide con el "
                                               "publicado (suma SHA-256). No se instala.")); return
-        folder = os.path.expanduser("~/.cache/korvex-audio-console/updates")
+        folder = updates_dir()
         path = os.path.join(folder, info["deb_name"])
         try:
             os.makedirs(folder, exist_ok=True)
@@ -139,12 +157,14 @@ class UpdateChecker(QObject):
         except Exception:
             fields = {}
         if fields.get("Package") != self.PKG or fields.get("Version") != info["version"]:
+            clean_update_cache()
             self.install_finished.emit(False, tr("El paquete descargado no es válido.")); return
         self._install_deb(path)
 
     def _install_deb(self, path: str):
         from PyQt6.QtCore import QProcess
         if not shutil.which("pkexec"):
+            clean_update_cache()
             self.install_finished.emit(False, tr("Falta pkexec (polkit) para pedir permisos.")); return
         self.progress.emit(tr("Instalando… (introduce tu contraseña)"))
         self._proc = QProcess(self)
@@ -156,6 +176,7 @@ class UpdateChecker(QObject):
     def _on_installed(self, code, _status):
         out = bytes(self._proc.readAll()).decode(errors="replace") if self._proc else ""
         self._proc = None
+        clean_update_cache()       # instalado o no, el .deb ya no hace falta
         if code == 0:
             self.install_finished.emit(True, tr("Actualización instalada"))
         elif code in (126, 127):

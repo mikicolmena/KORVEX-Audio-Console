@@ -74,3 +74,13 @@ def test_release_without_sha256_is_not_installed(upd, digest):
     u.install_finished.connect(lambda ok, msg: res.append(ok))
     u.install()
     assert res == [False] and u._dl_reply is None   # ni siquiera se descarga
+
+
+def test_downloaded_debs_are_cleaned(qapp, tmp_path):
+    from korvex.updater import UpdateChecker, updates_dir
+    import os
+    os.makedirs(updates_dir())
+    for n in ("korvex-audio-console_1.5.1_all.deb", "korvex-audio-console_1.9.0_all.deb"):
+        open(os.path.join(updates_dir(), n), "wb").close()
+    UpdateChecker()
+    assert os.listdir(updates_dir()) == []

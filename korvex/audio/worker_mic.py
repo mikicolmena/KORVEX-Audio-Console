@@ -11,6 +11,7 @@ from korvex.audio.filters import (
     noise_gate_available, rubberband_available,
 )
 from korvex.audio.util import is_index_error
+from korvex.i18n import tr
 from korvex.log import log, log_once
 
 
@@ -67,17 +68,34 @@ class MicMixin:
             return
         pitch = cfg["pitch"] if rubberband_available() else 0.0
         noise = cfg["noise_level"] if cfg["noise_enabled"] and noise_gate_available() else 0
+        if self._mic_safe: pitch, noise = 0.0, 0     # los plugins externos fallaban
         eq = active_eq(cfg["eq_mode"], cfg["eq"], cfg["eq_pro"])
+        dead = fx is not None and not fx.alive() and now - fx.started_at > 5.0
+        if dead:
+            pitch, noise = self._mic_fx_died(fx, now, pitch, noise)
+            if now < self._mic_retry_at:
+                fx.stop(); self._fx.pop("mic", None)
+                return
+        elif fx is not None and fx.alive() and now - fx.started_at > self.FX_QUICK_DEATH:
+            self._fx_fails.pop("mic", None); self._mic_retry_at = 0.0   # funciona
+        if fx is None and now < self._mic_retry_at: return
         new = FilterProcess("mic", target, False,
                             {"node.name": self.MIC_SOURCE, "media.class": "Audio/Source",
                              "node.description": "KORVEX Mic"}, 1, eq, pitch, noise)
-        if fx is None or fx.structure() != new.structure() or \
-                (not fx.alive() and now - fx.started_at > 5.0):
+        if fx is None or fx.structure() != new.structure() or dead:
             if fx: fx.stop()
+            self._fx.pop("mic", None)
             if new.start():
                 self._fx["mic"] = new
                 self._mic_set_at = 0.0
                 log("MIC", f"KORVEX Mic desde '{target}'")
+            else:
+                # No arranca ni el proceso: no reintentar en cada sondeo (250 ms)
+                if self._mic_retry_at == 0.0:
+                    self.notice.emit(tr("KORVEX Mic no consigue arrancar. Se seguirá "
+                                        "intentando cada minuto."))
+                self._mic_retry_at = now + 60.0
+                log_once("MIC", "no se pudo arrancar el filtro del micro; se reintenta cada minuto")
             return
         elif fx.eq != eq or abs(fx.pitch - pitch) >= 0.05 or fx.noise != noise:
             if not fx.set_params(eq, pitch, noise):
@@ -105,6 +123,30 @@ class MicMixin:
                 self._mic_monitor_target = want
         if self._meter_mode == "mic":
             self._start_peak_reader("mic", device=self.MIC_SOURCE, kind="mic")
+
+    def _mic_fx_died(self, fx, now: float, pitch: float, noise):
+        """El filtro del micro se ha cerrado. A la tercera caída seguida: primero
+        se quitan los plugins externos (reducción de ruido, cambio de voz) y,
+        si aun así se cae, se reintenta solo una vez por minuto. Devuelve el
+        tono y el ruido con los que relanzarlo."""
+        n = self._note_fx_death("mic", fx, now)
+        if n < self.FX_FAIL_LIMIT:
+            log("MIC", f"el filtro del micro se cerró ({n}/{self.FX_FAIL_LIMIT}); se relanza")
+            return pitch, noise
+        self._fx_fails.pop("mic", None)
+        if not self._mic_safe and (abs(pitch) >= 0.05 or noise > 0):
+            self._mic_safe = True
+            log("MIC", "el filtro del micro falla: se quitan la reducción de ruido y el tono")
+            self.notice.emit(tr("La reducción de ruido y el cambio de voz del micrófono han "
+                                "fallado y se han desactivado para que KORVEX Mic siga "
+                                "funcionando. Se volverán a probar cuando los cambies."))
+            return 0.0, 0
+        if self._mic_retry_at == 0.0:
+            self.notice.emit(tr("KORVEX Mic no consigue arrancar. Se seguirá intentando "
+                                "cada minuto."))
+        self._mic_retry_at = now + 60.0
+        log("MIC", "el filtro del micro sigue fallando; se reintenta en 1 min")
+        return pitch, noise
 
     def _apply_mic_state(self, src=None):
         try:
@@ -156,6 +198,10 @@ class MicMixin:
                       "noise_enabled", "noise_level", "eq_pro"):
                 if k in changes: m[k] = changes[k]
             if changes.get("eq_mode") in EQ_MODES: m["eq_mode"] = changes["eq_mode"]
+            if {"pitch", "noise_enabled", "noise_level", "source", "enabled"} & set(changes):
+                # Tras un fallo, cambiarlo es la señal para volver a probar
+                self._mic_safe = False; self._mic_retry_at = 0.0
+                self._fx_fails.pop("mic", None)
             if "source" in changes:
                 so = next((x for x in self.pulse.source_list() if x.name == changes["source"]), None)
                 if so: m["desc"] = so.description

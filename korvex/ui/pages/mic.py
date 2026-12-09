@@ -140,6 +140,10 @@ class MicPage(QWidget):
             self.lbl_status.setText(tr("⚠️  No hay ningún micrófono conectado."))
         elif enabled and not m.get("active"):
             self.lbl_status.setText(tr("Preparando KORVEX Mic…"))
+        elif enabled and m.get("fx_safe"):
+            self.lbl_status.setText(tr("⚠️  «KORVEX Mic» funciona, pero sin reducción de ruido "
+                                       "ni cambio de voz: fallaban. Cámbialos para volver a "
+                                       "probar."))
         elif enabled:
             self.lbl_status.setText(tr("✓  «KORVEX Mic» está listo: elígelo como micrófono en tus apps."))
         else:

@@ -62,7 +62,9 @@ class RoutingMixin:
         for sn in chans:
             want = self._wanted_mixes(sn)
             eq = self._channel_eq(sn)
-            use_fx = not eq_is_flat(eq) and self._fx_supported()
+            # Un canal cuyo filtro falla una y otra vez suena sin ecualizar:
+            # mejor sin EQ que en silencio
+            use_fx = not eq_is_flat(eq) and self._fx_supported() and sn not in self._fx_broken
             for mix, mix_sink in (("master", self.MASTER_SINK_NAME),
                                   ("master2", self.MASTER2_SINK_NAME)):
                 key = f"lb:{sn}->{mix}"
@@ -73,14 +75,21 @@ class RoutingMixin:
                         fx = self._fx.get(key)
                         new = FilterProcess(f"{sn[len(self.CHANNEL_PREFIX):]}_{mix}", sn, True,
                                             {"target.object": mix_sink}, 2, eq)
-                        if fx is None or fx.structure() != new.structure() or not fx.alive():
+                        restart = fx is None or fx.structure() != new.structure() \
+                            or not fx.alive()
+                        if not restart and fx.eq != normalize_eq(eq) \
+                                and not fx.set_params(eq, 0):
+                            restart = True
+                        if restart:
                             if fx: fx.stop()
-                            if new.start(): self._fx[key] = new
-                            else: ok = False
-                        elif fx.eq != normalize_eq(eq) and not fx.set_params(eq, 0):
-                            fx.stop()
-                            if new.start(): self._fx[key] = new
-                            else: ok = False
+                            self._fx.pop(key, None)
+                            if new.start():
+                                self._fx[key] = new
+                            else:
+                                # Ni siquiera arranca (p. ej. falta el programa
+                                # pipewire): el canal sigue sonando sin EQ
+                                self._fx_give_up(sn, retry=False)
+                                return self._sync_channel_links(only) and ok
                     else:
                         fx = self._fx.pop(key, None)
                         if fx: fx.stop()
@@ -95,6 +104,50 @@ class RoutingMixin:
                     fx = self._fx.pop(key, None)
                     if fx: fx.stop()
         return ok
+
+    # Contramedidas por si un filtro se cae (no debería): cuántas caídas
+    # seguidas se aguantan y qué cuenta como «se cayó nada más arrancar»
+    FX_FAIL_LIMIT = 3
+    FX_QUICK_DEATH = 30.0
+
+    def _note_fx_death(self, key: str, fx: FilterProcess, now: float) -> int:
+        """Apunta una caída del filtro y devuelve cuántas lleva seguidas."""
+        quick = now - fx.started_at < self.FX_QUICK_DEATH
+        n = self._fx_fails.get(key, 0) + 1 if quick else 1
+        self._fx_fails[key] = n
+        return n
+
+    def _watch_channel_fx(self, now: float):
+        """Filtros de EQ de los canales: relanzar si se cierran (como mucho cada
+        5 s) y, si se caen una y otra vez, quitar el EQ de ese canal para que
+        no se quede en silencio."""
+        for key, fx in list(self._fx.items()):
+            if not key.startswith("lb:") or self._fx.get(key) is not fx: continue
+            if fx.alive():
+                if now - fx.started_at > self.FX_QUICK_DEATH: self._fx_fails.pop(key, None)
+                continue
+            if now - fx.started_at <= 5.0: continue
+            n = self._note_fx_death(key, fx, now)
+            if n >= self.FX_FAIL_LIMIT:
+                self._fx_give_up(key[3:].split("->", 1)[0])
+            else:
+                log("FX", f"{fx.name}: el filtro se cerró ({n}/{self.FX_FAIL_LIMIT}); se relanza")
+                fx.start()
+
+    def _fx_give_up(self, sn: str, retry: bool = True):
+        """El EQ de este canal no funciona: el canal vuelve a la conexión
+        normal (sin EQ) y se avisa una vez. Se reintenta al tocar su EQ."""
+        if sn in self._fx_broken: return
+        self._fx_broken.add(sn)
+        for k in [k for k in self._fx_fails if k.startswith(f"lb:{sn}->")]:
+            self._fx_fails.pop(k)
+        self._stop_fx(f"lb:{sn}->")
+        log("FX", f"{sn}: el filtro del ecualizador falla; el canal sigue sin ecualizar")
+        name = self._channel_descriptions().get(sn, sn)
+        self.notice.emit(tr("El ecualizador de «{name}» ha fallado y se ha desactivado para "
+                            "que el canal siga sonando. Se volverá a probar cuando cambies "
+                            "su ecualizador.", name=name))
+        if retry: self._sync_channel_links(only=sn)
 
     def _fx_supported(self) -> bool:
         """Los filtros (EQ, micro) necesitan PipeWire con sus herramientas."""

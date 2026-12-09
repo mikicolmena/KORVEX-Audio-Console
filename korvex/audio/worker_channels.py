@@ -211,19 +211,6 @@ class ChannelsMixin:
         res.setdefault(f"{self.CHANNEL_PREFIX}system", self.SYSTEM_CHANNEL_VISIBLE_NAME)
         return res
 
-    @pyqtSlot(str, list)
-    def set_channel_eq(self, sink_name, eq):
-        if not self._try_lock(timeout=2.0): return
-        try:
-            for c in self.config.get("channels", []):
-                if c.get("sink_name") == sink_name:
-                    c["eq"] = clean_eq(eq); break
-            self._save_config()
-            self._sync_channel_links(only=sink_name)
-        except Exception as e:
-            log("ERROR", f"set_channel_eq: {e}")
-        finally: self._unlock()
-
     @pyqtSlot(str, dict)
     def set_channel_eq_settings(self, sink_name, changes):
         """Ecualizador del canal desde la página Ecualizador: solo las claves que
@@ -237,6 +224,10 @@ class ChannelsMixin:
                     if changes.get("eq_mode") in EQ_MODES: c["eq_mode"] = changes["eq_mode"]
                     break
             self._save_config()
+            # Si su filtro había fallado, al tocar el EQ se vuelve a probar
+            self._fx_broken.discard(sink_name)
+            for k in [k for k in self._fx_fails if k.startswith(f"lb:{sink_name}->")]:
+                self._fx_fails.pop(k)
             self._sync_channel_links(only=sink_name)
         except Exception as e:
             log("ERROR", f"set_channel_eq_settings: {e}")

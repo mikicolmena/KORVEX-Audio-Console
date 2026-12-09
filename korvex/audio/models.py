@@ -12,6 +12,7 @@ class ChannelInfo:
     eq: list = field(default_factory=lambda: [0.0, 0.0, 0.0])   # graves, medios, agudos (dB)
     eq_pro: list = field(default_factory=lambda: [0.0] * 10)    # 31 Hz … 16 kHz (dB)
     eq_mode: str = "simple"                                      # cuál suena: "simple" o "pro"
+    eq_failed: bool = False   # el filtro falló varias veces: suena sin ecualizar
 
     def active_eq(self) -> list:
         return list(self.eq_pro) if self.eq_mode == "pro" else list(self.eq)

@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
         self.worker.peaks_updated.connect(self.apps_page.on_peaks_updated)
 
         self.worker.error_occurred.connect(self._on_fatal_error)
+        self.worker.notice.connect(self._on_notice)
         self.worker.operation_finished.connect(self._on_op_finished)
         self.worker.finished.connect(lambda: log("WORKER", "finished"))
         self.worker.finished.connect(self.thread.quit, Qt.ConnectionType.DirectConnection)
@@ -310,6 +311,18 @@ class MainWindow(QMainWindow):
         log("SIGNAL", msg)
         QMessageBox.critical(self, tr("Error de audio"),
             msg + "\n\n" + tr("Cierra y vuelve a abrir KORVEX Audio Console."))
+
+    def _on_notice(self, msg: str):
+        """Aviso del motor que no responde a un clic (p. ej. un filtro que se
+        desactiva solo): globo en la bandeja si la ventana está oculta y, si
+        no, un mensaje que no bloquea."""
+        log("NOTICE", msg)
+        if not self.isVisible() and self.tray_active():
+            self.tray.show_message(APP_NAME, msg); return
+        box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME, msg,
+                          QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setModal(False); box.show()
 
     def _on_op_finished(self, success, msg):
         if not success: QMessageBox.warning(self, tr("Error"), msg)

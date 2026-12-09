@@ -37,6 +37,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
     # Resultado de un atajo, para el aviso en pantalla: {"kind": "channel",
     # "name", "volume", "mute"} o {"kind": "mic", "mute"}
     action_feedback = pyqtSignal(dict)
+    # Aviso importante que no es la respuesta a un clic (p. ej. un filtro que
+    # falla y se desactiva solo): la ventana lo enseña aunque esté en la bandeja
+    notice = pyqtSignal(str)
     finished = pyqtSignal()
 
     MASTER_SINK_NAME = "korvex_master"
@@ -89,6 +92,10 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         self._active_second: str = ""      # dispositivo de la segunda salida (si suena)
         self._links: Dict[str, LoopbackProcess] = {}   # enlaces con retardo
         self._fx: Dict[str, FilterProcess] = {}        # filtros (EQ de canales, micro)
+        self._fx_fails: Dict[str, int] = {}            # filtro -> caídas seguidas
+        self._fx_broken: set = set()                   # canales que suenan sin su EQ
+        self._mic_safe = False                         # micro sin plugins LADSPA
+        self._mic_retry_at = 0.0
         self._mic_set_at = 0.0
         self._mic_monitor_target = ""
         self._duck_factor = 1.0                        # 1 = sin ducking
@@ -440,11 +447,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
                     else:
                         self.config.setdefault("second_output", {})["volume"] = v
                         self._save_config()
-        # Filtros de EQ caídos: relanzar (como mucho cada 5 s)
-        for key, fx in list(self._fx.items()):
-            if key.startswith("lb:") and not fx.alive() and now - fx.started_at > 5.0:
-                log("FX", f"{fx.name}: el filtro se cerró; se relanza")
-                fx.start()
+        self._watch_channel_fx(now)
         try: sources = self.pulse.source_list()
         except Exception: sources = []
         self._sync_mic(sources, now)
@@ -452,6 +455,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
         state.sources = self._physical_sources(sources)
         mic = self._mic_cfg()
         mic["active"] = any(so.name == self.MIC_SOURCE for so in sources)
+        mic["fx_safe"] = self._mic_safe     # ruido/tono desactivados porque fallaban
         # Mute del micro del sistema (para la bandeja cuando no se usa KORVEX Mic)
         dsrc = next((so for so in sources if so.name == (server.default_source_name or "")), None)
         mic["system_mute"] = bool(dsrc.mute) if dsrc is not None else False
@@ -492,6 +496,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin,
             ci.route = self._channel_route(sn)
             eqc = self._channel_eq_cfg(sn)
             ci.eq, ci.eq_pro, ci.eq_mode = eqc["eq"], eqc["eq_pro"], eqc["eq_mode"]
+            ci.eq_failed = sn in self._fx_broken
         state.physical_sinks = physical
         state.current_output_sink = self._active_output
         state.preferred_output_sink = self.config.get("output_sink", "")

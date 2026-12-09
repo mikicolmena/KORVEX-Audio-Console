@@ -309,6 +309,7 @@ class EqualizerPage(QWidget):
 
     def _set_current(self, key: str):
         self._current = key; self._wanted = None
+        self._update_status()
         i = self.track.findData(key)
         if i >= 0 and i != self.track.currentIndex():
             self.track.blockSignals(True); self.track.setCurrentIndex(i)
@@ -419,6 +420,21 @@ class EqualizerPage(QWidget):
             self.curve.set_eq(gains)
             self._select_preset(gains)
 
+    def _update_status(self):
+        c = self._cur() or {}
+        if not self._supported:
+            txt = tr("Necesita PipeWire (con pw-cli) para ecualizar.")
+        elif c.get("failed"):
+            txt = tr("⚠️  El filtro de este canal ha fallado y ahora suena sin ecualizar. "
+                     "Mueve cualquier banda para volver a probar.")
+        elif c.get("mic_off"):
+            txt = tr("KORVEX Mic está desactivado: estos ajustes se aplicarán cuando lo "
+                     "actives en la sección Micrófono.")
+        else:
+            txt = ""
+        if self.lbl_status.text() != txt: self.lbl_status.setText(txt)
+        self.lbl_status.setVisible(bool(txt))
+
     def _busy(self) -> bool:
         return time.time() - self._last_user < 1.5 or \
             any(b.busy() for b in self.bands) or \
@@ -432,12 +448,14 @@ class EqualizerPage(QWidget):
             if ci is None: continue
             tracks[sn] = {"name": ci.name, "eq": clean_eq(ci.eq),
                           "eq_pro": clean_eq_pro(getattr(ci, "eq_pro", None)),
-                          "eq_mode": clean_eq_mode(getattr(ci, "eq_mode", "simple"))}
+                          "eq_mode": clean_eq_mode(getattr(ci, "eq_mode", "simple")),
+                          "failed": bool(getattr(ci, "eq_failed", False))}
+        # El micro siempre aparece: se puede dejar ajustado antes de activar KORVEX Mic
         m = state.mic or {}
-        if m.get("enabled"):
-            tracks[MIC] = {"name": tr("🎙️  Micrófono (KORVEX Mic)"), "eq": clean_eq(m.get("eq")),
-                           "eq_pro": clean_eq_pro(m.get("eq_pro")),
-                           "eq_mode": clean_eq_mode(m.get("eq_mode"))}
+        tracks[MIC] = {"name": tr("🎙️  Micrófono (KORVEX Mic)"), "eq": clean_eq(m.get("eq")),
+                       "eq_pro": clean_eq_pro(m.get("eq_pro")),
+                       "eq_mode": clean_eq_mode(m.get("eq_mode")),
+                       "mic_off": not m.get("enabled")}
         busy = self._busy()
         if busy and self._current in tracks and self._current in self._tracks:
             tracks[self._current] = self._tracks[self._current]   # manda lo que tocas
@@ -459,8 +477,6 @@ class EqualizerPage(QWidget):
             self.track.blockSignals(True); self.track.setCurrentIndex(i)
             self.track.blockSignals(False)
         self._supported = bool(state.fx_supported)
-        self.lbl_status.setText("" if self._supported else
-                                tr("Necesita PipeWire (con pw-cli) para ecualizar."))
-        self.lbl_status.setVisible(not self._supported)
+        self._update_status()
         if not busy: self._refresh_controls()
         else: self._apply_enabled()

@@ -3,6 +3,42 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.10.2] — 2026-12-09 · Contramedidas si falla un filtro y limpieza
+
+#### Mejoras
+
+- **Un canal con ecualizador ya no se puede quedar en silencio.** Con el ecualizador activado, el canal suena a través de un filtro de PipeWire. Ese filtro no debería caerse, pero si lo hace 3 veces seguidas nada más arrancar (o ni siquiera llega a arrancar), el canal vuelve a la conexión normal sin ecualizar y sigue sonando. Antes se quedaba mudo y KORVEX lo relanzaba cada 5 segundos para siempre. Se vuelve a probar en cuanto mueves cualquier banda de su ecualizador.
+- **KORVEX Mic aguanta mejor los fallos.** Si su filtro se cae una y otra vez, primero se quitan la reducción de ruido y el cambio de voz (son plugins externos), para que el micro siga funcionando. Si aun así falla, se reintenta una vez por minuto en vez de cada 5 segundos. Si el filtro no llegaba ni a arrancar, antes se reintentaba 4 veces por segundo. Se vuelve a probar al cambiar esos ajustes.
+- **Te avisa una sola vez** cuando pasa algo de esto. Con la ventana abierta sale un mensaje que no bloquea nada; con KORVEX en la bandeja, un aviso del sistema. Mientras dure, la página Ecualizador o Micrófono lo indica.
+- **El ecualizador del micrófono se puede ajustar aunque KORVEX Mic esté apagado.** La pista del micro aparece siempre en la página Ecualizador, con una nota: los ajustes se aplican al activarlo.
+
+#### Correcciones
+
+- Si `config.json` se editaba a mano y una fecha de la lista de volúmenes de apps no era un número, KORVEX no arrancaba. Ahora esa fecha cuenta desde hoy.
+
+#### Limpieza
+
+- **Las actualizaciones ya no dejan basura.** Cada actualización desde la app dejaba su `.deb` en `~/.cache/korvex-audio-console/updates` para siempre. Ahora se borra al terminar de instalar (salga bien o mal) y al abrir la app.
+- Al arrancar se borran los archivos de configuración de filtros de canales que ya no existen.
+- Fuera código muerto: la orden antigua del ecualizador de 3 bandas, que ya nadie usaba desde la 1.10.0, y un comentario suelto.
+
+#### Desarrollo
+
+- Pruebas nuevas:
+  - Filtro de canal que se cae: relanzar, rendirse a la tercera caída y avisar una vez.
+  - Filtro que no arranca.
+  - Una caída tras funcionar un buen rato no cuenta.
+  - Volver a probar al tocar el EQ.
+  - Micro: modo seguro y reintento cada minuto.
+  - Limpieza de los `.conf` de filtros y de los `.deb` descargados.
+  - Fecha no válida en `config.json`.
+  - Avisos de la página Ecualizador.
+- Probado en vivo en un PipeWire aislado, con un `pipewire` falso que se cierra al instante:
+  - A los 13 s el canal vuelve a la conexión normal y el tono llega al Master.
+  - Al tocar el EQ vuelve al filtro real, que también deja pasar el tono.
+  - El micro entra en modo seguro y luego pasa a reintentar cada minuto.
+  - Tras parar no queda ningún proceso.
+
 ## [1.10.1] — 2026-12-09 · Accesibilidad y pequeños arreglos
 
 #### Mejoras

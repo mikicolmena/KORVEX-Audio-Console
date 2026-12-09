@@ -109,3 +109,20 @@ def test_equalizer_page(qapp):
     st.fx_supported = False
     page.on_state_updated(st)
     assert not page.stack.isEnabled() and page.lbl_status.text()
+
+
+def test_equalizer_status_messages(qapp):
+    from korvex.ui.pages.equalizer import MIC, EqualizerPage
+    st = sample_state()
+    st.mic = dict(st.mic or {}, enabled=False)
+    st.channels["korvex_ch_musica"].eq_failed = True
+    page = EqualizerPage()
+    page.on_state_updated(st)
+    # el micro se puede ajustar aunque KORVEX Mic esté apagado
+    assert MIC in [page.track.itemData(i) for i in range(page.track.count())]
+    page.select_track(MIC)
+    assert "KORVEX Mic" in page.lbl_status.text() and not page.lbl_status.isHidden()
+    page.select_track("korvex_ch_musica")
+    assert "⚠️" in page.lbl_status.text()
+    page.select_track("korvex_ch_system")
+    assert page.lbl_status.text() == "" and page.lbl_status.isHidden()

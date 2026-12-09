@@ -432,4 +432,27 @@ EN = {
     "Activo (modo profesional).": "On (professional mode).",
     "Activo (modo simple).": "On (simple mode).",
     "Volumen de {name}": "{name} volume",
+    # Filtros que fallan (contramedidas)
+    "La reducción de ruido y el cambio de voz del micrófono han fallado y se han desactivado "
+    "para que KORVEX Mic siga funcionando. Se volverán a probar cuando los cambies.":
+        "The microphone's noise reduction and voice changer failed and were turned off so "
+        "KORVEX Mic keeps working. They will be tried again when you change them.",
+    "KORVEX Mic no consigue arrancar. Se seguirá intentando cada minuto.":
+        "KORVEX Mic can't start. It will keep trying every minute.",
+    "El ecualizador de «{name}» ha fallado y se ha desactivado para que el canal siga sonando. "
+    "Se volverá a probar cuando cambies su ecualizador.":
+        "The equalizer of “{name}” failed and was turned off so the channel keeps playing. "
+        "It will be tried again when you change its equalizer.",
+    "⚠️  El filtro de este canal ha fallado y ahora suena sin ecualizar. Mueve cualquier "
+    "banda para volver a probar.":
+        "⚠️  This channel's filter failed, so it now plays without equalization. Move any "
+        "band to try again.",
+    "KORVEX Mic está desactivado: estos ajustes se aplicarán cuando lo actives en la sección "
+    "Micrófono.":
+        "KORVEX Mic is off: these settings will apply when you turn it on in the Microphone "
+        "section.",
+    "⚠️  «KORVEX Mic» funciona, pero sin reducción de ruido ni cambio de voz: fallaban. "
+    "Cámbialos para volver a probar.":
+        "⚠️  “KORVEX Mic” works, but without noise reduction or voice changer: they were "
+        "failing. Change them to try again.",
 }

@@ -93,3 +93,11 @@ def test_mic_eq_mode(qapp, tmp_path):
     assert m["eq_mode"] == "pro" and m["eq_pro"] == [4.0] * 10 and m["eq"] == [1.0, 2.0, 3.0]
     w.config["mic"]["eq_mode"] = 5
     assert w._mic_cfg()["eq_mode"] == "simple"
+
+
+def test_app_volume_restore_bad_date_does_not_crash(qapp, tmp_path):
+    full = {"set": 20, "orig": 100, "set_mute": False, "orig_mute": False}
+    w, _ = make(qapp, tmp_path, {"volume_model": 2, "app_volume_restore": {
+        "a": dict(full, at="ayer"), "b": dict(full, at=[1])}})
+    pend = w.config["app_volume_restore"]
+    assert set(pend) == {"a", "b"} and all(isinstance(e["at"], int) for e in pend.values())

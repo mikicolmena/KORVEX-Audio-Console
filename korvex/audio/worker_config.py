@@ -49,8 +49,10 @@ class ConfigMixin:
             e = pend[key]
             if not isinstance(e, dict) or not {"set", "orig", "set_mute", "orig_mute"} <= set(e):
                 pend.pop(key); continue
-            e.setdefault("at", now)
-            if now - int(e.get("at") or now) > 60 * 86400: pend.pop(key)
+            try: at = int(e.get("at") or now)
+            except (TypeError, ValueError): at = now   # editado a mano: cuenta desde hoy
+            e["at"] = at
+            if now - at > 60 * 86400: pend.pop(key)
         if not any(c.get("name") == self.SYSTEM_CHANNEL_VISIBLE_NAME
                    for c in default.get("channels", [])):
             default.setdefault("channels", []).insert(0,

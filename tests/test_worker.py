@@ -77,7 +77,7 @@ SLOTS = ["set_volume(QString,int)", "toggle_mute(QString)", "set_app_volume(QStr
          "remove_channel(QString)", "rename_channel(QString,QString)", "set_output_sink(QString)",
          "set_second_output(bool,QString)", "set_second_volume(int)",
          "set_output_delay(QString,int)", "set_channel_route(QString,QString)",
-         "set_channel_eq(QString,QVariantList)", "set_mic(PyQt_PyObject)",
+         "set_mic(PyQt_PyObject)", "set_channel_eq_settings(QString,PyQt_PyObject)",
          "set_ducking(PyQt_PyObject)", "set_volume_cap(int)", "reorder_channels(QVariantList)",
          "channel_action(QString,QString,int)", "set_meter_mode(QString)", "start()", "stop()",
          "toggle_mic_mute()", "set_auto_assign(PyQt_PyObject)"]
