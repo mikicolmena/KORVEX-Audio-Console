@@ -4,6 +4,7 @@ import time
 from typing import Dict, List, Optional
 
 from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget,
@@ -23,6 +24,7 @@ class ChannelStrip(QFrame):
     eq_requested = pyqtSignal(str)
     rename_requested = pyqtSignal(str, str)
     delete_requested = pyqtSignal(str)
+    move_requested = pyqtSignal(str, int)      # -1 izquierda, +1 derecha (teclado)
 
     def __init__(self, info: ChannelInfo):
         super().__init__()
@@ -87,6 +89,11 @@ class ChannelStrip(QFrame):
             b2.setCursor(Qt.CursorShape.PointingHandCursor)
             b2.clicked.connect(self._ask_delete); header.addWidget(b2)
             header_wrap.setCursor(Qt.CursorShape.OpenHandCursor)
+            # Sin ratón: Alt+← / Alt+→ con el canal seleccionado (su fader)
+            for keys, step in (("Alt+Left", -1), ("Alt+Right", 1)):
+                sc = QShortcut(QKeySequence(keys), self)
+                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                sc.activated.connect(lambda step=step: self.move_requested.emit(self.sink_name, step))
         else:
             header.addWidget(self.lbl_name, 1)
         root.addWidget(header_wrap)
@@ -105,6 +112,8 @@ class ChannelStrip(QFrame):
         self.fader = QSlider(Qt.Orientation.Vertical)
         self.fader.setObjectName("Fader")
         self.fader.setAccessibleName(tr("Volumen de {name}", name=info.name))
+        if not self.is_system:
+            self.fader.setAccessibleDescription(tr("Alt+← / Alt+→: cambiar el canal de sitio"))
         self.fader.setRange(0, 100)
         self.fader.setValue(info.volume)
         self.fader.setInvertedAppearance(False)
@@ -164,7 +173,8 @@ class ChannelStrip(QFrame):
             self.volume_changed.emit(self.sink_name, v)
 
     def _tooltip(self, name: str) -> str:
-        return name if self.is_system else name + "\n" + tr("Arrastra para cambiarlo de sitio")
+        hint = tr("Arrastra para cambiarlo de sitio (o Alt+← / Alt+→)")
+        return name if self.is_system else name + "\n" + hint
 
     def set_eq_state(self, eq: list, supported: bool):
         self._eq = list(eq)
@@ -298,6 +308,22 @@ class ChannelsPage(QWidget):
                 self.grid.removeWidget(w)
                 self.grid.insertWidget(pos, w)
 
+    def _move(self, sn: str, step: int):
+        """Mueve un canal un puesto con el teclado (System sigue el primero)."""
+        if self._drag and self._drag["active"]: return
+        order = self._layout_order()
+        movable = [o for o in order if not self.strips[o].is_system]
+        if sn not in movable: return
+        i = movable.index(sn); j = i + step
+        if not 0 <= j < len(movable): return
+        movable[i], movable[j] = movable[j], movable[i]
+        new_order = [o for o in order if self.strips[o].is_system] + movable
+        self._apply_order(new_order)
+        self._pending_order = new_order
+        self._pending_until = time.time() + 3.0
+        self.reorder_requested.emit(new_order)
+        self.scroll.ensureWidgetVisible(self.strips[sn])
+
     # ---------------- Arrastrar para reordenar ----------------
     def eventFilter(self, obj, ev):
         sn = self._handles.get(obj)
@@ -373,6 +399,7 @@ class ChannelsPage(QWidget):
                 strip.delete_requested.connect(self.worker.remove_channel)
                 strip.eq_requested.connect(self.open_equalizer)
                 if not strip.is_system:
+                    strip.move_requested.connect(self._move)
                     strip.drag_handle.installEventFilter(self)
                     self._handles[strip.drag_handle] = sn
                 self.strips[sn] = strip

@@ -3,6 +3,21 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.1] — 2026-12-10 · Mover canales con el teclado
+
+#### Mejoras
+
+- **⌨️ Cambiar los canales de sitio sin ratón.** Con el fader de un canal seleccionado (tecla Tab), **Alt+←** lo mueve a la izquierda y **Alt+→** a la derecha.
+  - Antes solo se podía arrastrando con el ratón.
+  - System sigue siempre el primero.
+  - El volumen no cambia al pulsarlo y el canal sigue seleccionado, para moverlo varios puestos seguidos.
+  - Los lectores de pantalla lo anuncian, y el aviso que sale al pasar el ratón por el nombre del canal también lo dice.
+
+#### Cómo se comprobó
+
+- Prueba nueva: mover un canal con el teclado, que el orden se envía y se mantiene hasta que se confirma, y que no se puede pasar por delante de System.
+- Pulsación real de Alt+← sobre un fader: el canal se mueve, el volumen no cambia y el canal sigue seleccionado.
+
 ## [1.11.0] — 2026-12-09 · Modo noche, compresor de voz, limitador, analizador y más atajos
 
 Todo lo opcional viene **desactivado de fábrica**.

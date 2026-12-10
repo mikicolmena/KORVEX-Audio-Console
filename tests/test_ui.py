@@ -126,3 +126,21 @@ def test_equalizer_status_messages(qapp):
     assert "⚠️" in page.lbl_status.text()
     page.select_track("korvex_ch_system")
     assert page.lbl_status.text() == "" and page.lbl_status.isHidden()
+
+
+def test_channels_reorder_with_keyboard(worker):
+    """Sin ratón: Alt+← / Alt+→ mueve el canal (System sigue el primero)."""
+    from korvex.ui.pages.channels import ChannelsPage
+    st = sample_state()
+    st.channels["korvex_ch_juegos"] = ChannelInfo("korvex_ch_juegos", "Juegos", 3, 60)
+    st.channel_order = ["korvex_ch_system", "korvex_ch_musica", "korvex_ch_juegos"]
+    ch = ChannelsPage(worker); ch.on_state_updated(st)
+    sent = []; ch.reorder_requested.connect(sent.append)
+    ch.strips["korvex_ch_juegos"].move_requested.emit("korvex_ch_juegos", -1)
+    assert sent == [["korvex_ch_system", "korvex_ch_juegos", "korvex_ch_musica"]]
+    ch.on_state_updated(st)                   # el worker aún no lo ha confirmado
+    assert ch._layout_order() == sent[0]
+    ch.strips["korvex_ch_juegos"].move_requested.emit("korvex_ch_juegos", -1)
+    assert len(sent) == 1                     # no pasa por delante de System
+    assert ch.strips["korvex_ch_system"].fader.accessibleDescription() == ""
+    assert "Alt" in ch.strips["korvex_ch_juegos"].fader.accessibleDescription()

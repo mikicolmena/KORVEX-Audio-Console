@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.11.0-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.11.1-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -37,7 +37,7 @@ sin tocar la configuración de audio de tu sistema.
 - **Analizador en vivo** detrás de la curva del ecualizador, botón **Comparar** para oír con y sin EQ, y **copiar** el ajuste a otra pista
 - **Modo noche** por canal (opcional): baja las explosiones y sube los diálogos
 - **Ducking**: baja la música cuando hablan en Discord
-- **Renombrar, borrar y reordenar** canales (arrastrando)
+- **Renombrar, borrar y reordenar** canales (arrastrando, o con Alt+← / Alt+→ desde el teclado)
 
 </td>
 <td width="50%" valign="top">
@@ -166,7 +166,7 @@ sudo apt install ./korvex-audio-console_*_all.deb
 | **1** | 🎧 **Salida Maestra** | Elige tu dispositivo físico: auriculares, altavoces, interfaz USB… *Solo una vez.* |
 | **2** | 🎚️ **Mezclador** | Crea los canales que quieras con **+ Añadir Canal**. |
 | **3** | 🎛️ **Aplicaciones** | Asigna cada app a un canal desde el desplegable y, si quieres, ajusta su volumen. |
-| **4** | 🎚️ **Mezclador** | Ajusta el volumen o mutea cada canal por separado. Arrastra un canal por su nombre para cambiarlo de sitio. |
+| **4** | 🎚️ **Mezclador** | Ajusta el volumen o mutea cada canal por separado. Arrastra un canal por su nombre para cambiarlo de sitio (o, con su fader seleccionado, pulsa Alt+← / Alt+→). |
 
 > [!NOTE]
 > - El fader de un canal controla **solo** las apps de ese canal, y su MUTE silencia **solo** ese canal.
