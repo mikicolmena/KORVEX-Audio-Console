@@ -3,6 +3,29 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.2] — 2026-12-26 · Stream Deck (OpenDeck)
+
+#### Novedades
+
+- **🎛️ Plugin para Stream Deck (OpenDeck).** Se instala desde *Ajustes → Stream Deck (OpenDeck)* (o con `korvex-audio-console --install-opendeck-plugin`) y aparece en OpenDeck como *KORVEX Audio Console*:
+  - **Canal**: en una rueda de la Stream Deck+, girar = volumen y pulsar o tocar la pantalla = mute. La pantalla muestra el nombre del canal y su volumen. En una tecla: mute y volumen.
+  - **Micrófono**: lo mismo para KORVEX Mic o, si no lo usas, el micrófono del sistema.
+  - **Orden**: mutear todo, ducking, limitador, siguiente salida, ecualizador o modo noche de un canal… La tecla se enciende cuando está activo.
+  - Lo que tocas se ve al momento en la Stream Deck, y si cambias algo desde KORVEX o desde el sistema también se actualiza.
+- **Paso a elegir al subir o bajar**: `up:Gaming:2`, `down:Gaming:10`, `mic:up:2`… (de 1 a 100 %). Sin número sigue siendo el 5 %.
+
+#### Mejoras
+
+- **`--action` mucho más rápido**: con la app abierta, la orden se entrega sin cargar la interfaz (unos 0,07 s en lugar de 0,3 s). Se nota con macros y teclas que se pulsan seguido.
+- **Sin gasto extra**: KORVEX solo prepara el estado para la Stream Deck si hay una conectada, y solo se lo manda cuando cambia algo (como mucho 4 veces por segundo). El plugin no consulta nada en bucle y junta los giros rápidos de una rueda en una sola orden.
+- El canal de control rechaza conexiones de más, líneas enormes y clientes que no leen, para que nada pueda atascar la app.
+
+#### Cómo se comprobó
+
+- Pruebas nuevas: el paso de las órdenes, `--action` sin cargar Qt, compatibilidad con la forma antigua de mandar órdenes, el estado solo se manda cuando cambia, y nada se calcula sin nadie conectado.
+- Plugin probado de punta a punta con OpenDeck y KORVEX simulados: tres giros rápidos llegan como una sola orden con el paso sumado, la pantalla de la rueda cambia al momento y el mute llega después del giro.
+- `--action` medido contra la app abierta: 0,07 s (antes 0,27 s).
+
 ## [1.11.1] — 2026-12-10 · Mover canales con el teclado
 
 #### Mejoras

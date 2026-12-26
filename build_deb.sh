@@ -85,6 +85,20 @@ cp korvexaudioconsole.py "${ROOT}/usr/lib/${PKG_NAME}/korvexaudioconsole.py"
 tar -C . --exclude='__pycache__' --exclude='*.pyc' -cf - korvex | tar -C "${ROOT}/usr/lib/${PKG_NAME}" -xf -
 find "${ROOT}/usr/lib/${PKG_NAME}" -type f -exec chmod 644 {} +
 
+# Plugin para OpenDeck (Stream Deck en Linux): se copia a OpenDeck desde
+# Ajustes o con «korvex-audio-console --install-opendeck-plugin»
+PLUGIN_DIR="opendeck/com.korvex.audioconsole.sdPlugin"
+if [ ! -f "${PLUGIN_DIR}/manifest.json" ]; then
+    echo "❌ Falta ${PLUGIN_DIR}/manifest.json"
+    exit 1
+fi
+mkdir -p "${ROOT}/usr/lib/${PKG_NAME}/opendeck"
+tar -C opendeck --exclude='__pycache__' --exclude='*.pyc' -cf - com.korvex.audioconsole.sdPlugin \
+    | tar -C "${ROOT}/usr/lib/${PKG_NAME}/opendeck" -xf -
+find "${ROOT}/usr/lib/${PKG_NAME}/opendeck" -type f -exec chmod 644 {} +
+find "${ROOT}/usr/lib/${PKG_NAME}/opendeck" -type d -exec chmod 755 {} +
+chmod 755 "${ROOT}/usr/lib/${PKG_NAME}/opendeck/com.korvex.audioconsole.sdPlugin/plugin.py"
+
 # =============================================================================
 # Launcher
 # =============================================================================

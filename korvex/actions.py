@@ -7,11 +7,12 @@ Formato (el canal es su nombre visible o su sink):
     mute:*            mutear / desmutear todos los canales
     up:Gaming         subir 5 %
     down:Gaming       bajar 5 %
+    up:Gaming:2       subir (o bajar) otro paso, del 1 al 100 % (ruedas de una Stream Deck)
     set:Gaming:50     poner el volumen exacto (0-100)
     eq:Gaming         quitar / volver a poner el ecualizador del canal (comparar)
     night:Gaming      activar / quitar el modo noche del canal
     mic:mute          mutear / desmutear el micrófono
-    mic:up, mic:down  subir / bajar el micrófono 5 %
+    mic:up, mic:down  subir / bajar el micrófono 5 % (mic:up:2: con otro paso)
     mic:noise         activar / quitar la reducción de ruido
     mic:comp          activar / quitar el compresor de voz
     mic:eq            quitar / volver a poner el ecualizador del micro
@@ -36,6 +37,7 @@ HELP_LINES = (
     ("mute:Canal", N_("mutear / desmutear un canal")),
     ("mute:*", N_("mutear / desmutear todos")),
     ("up:Canal / down:Canal", N_("subir / bajar un {step} %")),
+    ("up:Canal:2 / down:Canal:2", N_("subir / bajar con otro paso (1-100 %)")),
     ("set:Canal:50", N_("volumen exacto")),
     ("eq:Canal", N_("quitar / poner su ecualizador")),
     ("night:Canal", N_("modo noche del canal")),
@@ -57,7 +59,16 @@ class Action:
     kind: str                  # "show", "mute", "up", "down", "set", "eq", "night",
                                # "mic_mute" o "global" (channel = la orden, p. ej. "duck")
     channel: str = ""
-    value: Optional[int] = None
+    value: Optional[int] = None   # set: volumen; up/down y mic:up/mic:down: el paso
+
+
+def _split_step(rest: str):
+    """"Gaming:2" -> ("Gaming", 2); sin paso (o fuera de 1-100) -> (rest, None).
+    El nombre del canal puede llevar «:», así que el paso es lo último."""
+    ch, sep, num = rest.rpartition(":")
+    if sep and ch and num.strip().isdigit() and 1 <= int(num) <= 100:
+        return ch, int(num)
+    return rest, None
 
 
 def parse_action(spec: str) -> Optional[Action]:
@@ -69,10 +80,19 @@ def parse_action(spec: str) -> Optional[Action]:
         return Action("mic_mute")
     if spec in GLOBAL_ACTIONS:
         return Action("global", spec)
+    for cmd in ("mic:up", "mic:down"):
+        if spec.startswith(cmd + ":"):
+            num = spec[len(cmd) + 1:].strip()
+            if num.isdigit() and 1 <= int(num) <= 100:
+                return Action("global", cmd, int(num))
+            return None
     act, sep, rest = spec.partition(":")
     if not sep or not rest:
         return None
-    if act in ("mute", "up", "down", "eq", "night"):
+    if act in ("up", "down"):
+        ch, step = _split_step(rest)
+        return Action(act, ch, step)
+    if act in ("mute", "eq", "night"):
         return Action(act, rest)
     if act == "set":
         # El nombre del canal puede llevar «:»; el número va al final

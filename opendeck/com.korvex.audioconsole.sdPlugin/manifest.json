@@ -1,0 +1,68 @@
+{
+  "Name": "KORVEX Audio Console",
+  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal con las ruedas o las teclas, micrófono y órdenes rápidas.",
+  "Author": "mikicolmena",
+  "Version": "1.11.2",
+  "SDKVersion": 2,
+  "URL": "https://github.com/mikicolmena/KORVEX-Audio-Console",
+  "Icon": "icons/plugin",
+  "Category": "KORVEX",
+  "CategoryIcon": "icons/category",
+  "CodePathLin": "plugin.py",
+  "OS": [{ "Platform": "linux" }],
+  "Software": { "MinimumVersion": "6.0" },
+  "Actions": [
+    {
+      "UUID": "com.korvex.audioconsole.channel",
+      "Name": "Canal",
+      "Tooltip": "Volumen y mute de un canal de KORVEX",
+      "Icon": "icons/channel",
+      "Controllers": ["Encoder", "Keypad"],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "icons/channel_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 },
+        { "Image": "icons/channel_muted_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 }
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "Icon": "icons/channel",
+        "TriggerDescription": { "Rotate": "Volumen", "Push": "Mute", "Touch": "Mute" }
+      }
+    },
+    {
+      "UUID": "com.korvex.audioconsole.mic",
+      "Name": "Micrófono",
+      "Tooltip": "Volumen y mute del micrófono (KORVEX Mic o el del sistema)",
+      "Icon": "icons/mic",
+      "Controllers": ["Encoder", "Keypad"],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "icons/mic_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 },
+        { "Image": "icons/mic_muted_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 }
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "Icon": "icons/mic",
+        "TriggerDescription": { "Rotate": "Volumen", "Push": "Mute", "Touch": "Mute" }
+      }
+    },
+    {
+      "UUID": "com.korvex.audioconsole.command",
+      "Name": "Orden",
+      "Tooltip": "Mutear todo, ducking, limitador, siguiente salida, ecualizador, modo noche…",
+      "Icon": "icons/command",
+      "Controllers": ["Keypad"],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": true,
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "icons/command_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 },
+        { "Image": "icons/command_on_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 }
+      ]
+    }
+  ]
+}

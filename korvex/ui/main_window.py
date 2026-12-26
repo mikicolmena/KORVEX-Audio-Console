@@ -185,7 +185,9 @@ class MainWindow(QMainWindow):
         elif act.kind == "mic_mute":
             self.mic_mute_requested.emit()
         elif act.kind == "global":
-            self.global_action_requested.emit(act.channel)
+            # mic:up / mic:down con su paso viajan como "mic:up:2"
+            self.global_action_requested.emit(
+                f"{act.channel}:{act.value}" if act.value else act.channel)
         else:
             self.channel_action_requested.emit(act.kind, act.channel,
                                                -1 if act.value is None else act.value)

@@ -468,6 +468,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
         # Mute del micro del sistema (para la bandeja cuando no se usa KORVEX Mic)
         dsrc = next((so for so in sources if so.name == (server.default_source_name or "")), None)
         mic["system_mute"] = bool(dsrc.mute) if dsrc is not None else False
+        # (y su volumen, para la Stream Deck cuando no se usa KORVEX Mic)
+        mic["system_volume"] = int(round(dsrc.volume.value_flat * 100)) \
+            if dsrc is not None and dsrc.volume else None
         state.mic = mic
         state.auto_assign = self._auto_assign_cfg()
         state.ducking = self._duck_cfg()

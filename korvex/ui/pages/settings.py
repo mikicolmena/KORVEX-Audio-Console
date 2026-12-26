@@ -15,6 +15,7 @@ from korvex.actions import CHANNEL_WORD, HELP_LINES, STEP
 from korvex.autostart import disable_autostart, enable_autostart, is_autostart_enabled
 from korvex.backup import describe, export_backup, read_backup
 from korvex.i18n import LANGUAGES, language, resolve, set_language, tr
+from korvex import opendeck
 from korvex.meta import APP_COPYRIGHT, APP_NAME, APP_REPO_URL, APP_VERSION, LICENSE_TEXT
 from korvex.prefs import load_ui_prefs, save_ui_prefs
 from korvex.shortcuts import GlobalShortcuts
@@ -70,6 +71,7 @@ class SettingsPage(QWidget):
         l.addWidget(self._build_ducking_card())
         l.addWidget(self._build_auto_assign_card())
         l.addWidget(self._build_shortcuts_card())
+        l.addWidget(self._build_streamdeck_card())
         l.addWidget(self._build_backup_card())
         l.addWidget(self._build_updates_card())
         l.addWidget(self._build_about_card())
@@ -335,6 +337,54 @@ class SettingsPage(QWidget):
         self.auto_assign_changed.emit(change)
 
     # ---------------- Copia de seguridad ----------------
+    # ---------------- Stream Deck (OpenDeck) ----------------
+    def _build_streamdeck_card(self) -> QFrame:
+        card, cl, _ = self._card(
+            tr("Stream Deck (OpenDeck)"),
+            tr("Con <b>OpenDeck</b> y el plugin de KORVEX, cada rueda de una Stream Deck+ "
+               "controla un canal: girar = volumen, pulsar = mute, y su pantalla muestra el "
+               "nombre y el volumen. También hay acciones para el micrófono y para las demás "
+               "órdenes. Instálalo aquí y reinicia OpenDeck: aparece como «KORVEX Audio "
+               "Console» en su lista de acciones."))
+        row = QHBoxLayout(); row.setSpacing(12)
+        self.btn_opendeck = QPushButton(tr("Instalar el plugin en OpenDeck"))
+        self.btn_opendeck.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_opendeck.clicked.connect(self._install_opendeck)
+        self.btn_opendeck.setEnabled(opendeck.plugin_source_dir() is not None)
+        row.addWidget(self.btn_opendeck); row.addStretch()
+        cl.addLayout(row)
+        self.lbl_opendeck = QLabel(""); self.lbl_opendeck.setObjectName("SettingHint")
+        self.lbl_opendeck.setWordWrap(True)
+        cl.addWidget(self.lbl_opendeck)
+        self._show_opendeck_status()
+        return card
+
+    def _show_opendeck_status(self):
+        have = opendeck.installed_version()
+        if have == APP_VERSION:
+            self.lbl_opendeck.setText(tr("Plugin instalado (versión {version}).", version=have))
+            self.btn_opendeck.setText(tr("Volver a instalar el plugin"))
+        elif have:
+            self.lbl_opendeck.setText(tr("Hay una versión anterior del plugin ({version}): "
+                                         "instálalo de nuevo para actualizarlo.", version=have))
+        elif opendeck.opendeck_present():
+            self.lbl_opendeck.setText(tr("OpenDeck está instalado; el plugin todavía no."))
+        else:
+            self.lbl_opendeck.setText(tr("No se encuentra OpenDeck en este equipo. Puedes "
+                                         "instalar el plugin igualmente y abrir OpenDeck después."))
+
+    def _install_opendeck(self):
+        try:
+            dirs = opendeck.install_plugin()
+        except OSError as e:
+            QMessageBox.warning(self, tr("Stream Deck (OpenDeck)"),
+                                tr("No se pudo instalar el plugin:\n{error}", error=e))
+            return
+        self._show_opendeck_status()
+        QMessageBox.information(self, tr("Stream Deck (OpenDeck)"),
+            tr("Plugin instalado en:\n{path}\n\nReinicia OpenDeck para que lo cargue.",
+               path="\n".join(dirs)))
+
     def _build_backup_card(self) -> QFrame:
         card, cl, _ = self._card(
             tr("Copia de seguridad"),

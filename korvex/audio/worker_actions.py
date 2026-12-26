@@ -47,7 +47,11 @@ class ActionsMixin:
         """mic:up, mic:down, mic:noise, mic:comp, mic:eq, mic:monitor, limiter,
         duck, output:next (ver korvex.actions)."""
         try:
-            if cmd in ("mic:up", "mic:down"): self._mic_step(STEP if cmd == "mic:up" else -STEP)
+            # "mic:up:2": con su propio paso (ruedas de una Stream Deck)
+            base, _sep, num = cmd.rpartition(":") if cmd.count(":") == 2 else (cmd, "", "")
+            if base in ("mic:up", "mic:down"):
+                step = int(num) if num.isdigit() and 1 <= int(num) <= 100 else STEP
+                self._mic_step(step if base == "mic:up" else -step)
             elif cmd.startswith("mic:"): self._mic_toggle(cmd[4:])
             elif cmd == "limiter":
                 on = not bool(self.config.get("limiter"))

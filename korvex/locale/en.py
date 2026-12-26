@@ -536,4 +536,31 @@ EN = {
     "para probar otra vez.":
         "⚠️  The limiter failed and the output plays without it. Turn it off and on again to "
         "try once more.",
+
+    # ---- Stream Deck (OpenDeck) ----
+    "subir / bajar con otro paso (1-100 %)": "raise / lower by another step (1-100 %)",
+    "Stream Deck (OpenDeck)": "Stream Deck (OpenDeck)",
+    "Con <b>OpenDeck</b> y el plugin de KORVEX, cada rueda de una Stream Deck+ "
+    "controla un canal: girar = volumen, pulsar = mute, y su pantalla muestra el "
+    "nombre y el volumen. También hay acciones para el micrófono y para las demás "
+    "órdenes. Instálalo aquí y reinicia OpenDeck: aparece como «KORVEX Audio "
+    "Console» en su lista de acciones.":
+        "With <b>OpenDeck</b> and the KORVEX plugin, each dial of a Stream Deck+ controls a "
+        "channel: turn = volume, press = mute, and its screen shows the name and the volume. "
+        "There are also actions for the microphone and for the other commands. Install it "
+        "here and restart OpenDeck: it shows up as “KORVEX Audio Console” in its action list.",
+    "Instalar el plugin en OpenDeck": "Install the plugin in OpenDeck",
+    "Volver a instalar el plugin": "Reinstall the plugin",
+    "Plugin instalado (versión {version}).": "Plugin installed (version {version}).",
+    "Hay una versión anterior del plugin ({version}): instálalo de nuevo para actualizarlo.":
+        "An older version of the plugin is installed ({version}): install it again to update it.",
+    "No se encuentra OpenDeck en este equipo. Puedes instalar el plugin igualmente y abrir "
+    "OpenDeck después.":
+        "OpenDeck was not found on this computer. You can install the plugin anyway and open "
+        "OpenDeck later.",
+    "OpenDeck está instalado; el plugin todavía no.":
+        "OpenDeck is installed; the plugin is not yet.",
+    "No se pudo instalar el plugin:\n{error}": "Could not install the plugin:\n{error}",
+    "Plugin instalado en:\n{path}\n\nReinicia OpenDeck para que lo cargue.":
+        "Plugin installed in:\n{path}\n\nRestart OpenDeck so it loads it.",
 }

@@ -16,6 +16,9 @@ korvex/
 ├── autostart.py             arranque con el sistema
 ├── shortcuts.py             atajos globales (KDE, kglobalaccel)
 ├── actions.py               órdenes de los atajos (mute:, up:, set:, eq:, mic:…, output:next…)
+├── ipc.py                   canal de control: protocolo, --action sin Qt, estado para la Stream Deck
+├── control_server.py        servidor del canal de control (instancia única + suscriptores)
+├── opendeck.py              dónde está el plugin de OpenDeck y cómo se instala
 ├── backup.py                exportar / importar los ajustes
 ├── updater.py               actualizaciones desde GitHub Releases
 ├── audio/                   MOTOR DE AUDIO (hilo propio)
@@ -213,3 +216,27 @@ Para publicar una versión: sube `APP_VERSION` en `korvex/meta.py` y la insignia
 del README, añade la entrada en `CHANGELOG.md`, construye el `.deb` y crea la
 release `vX.Y.Z` en GitHub con el `.deb` adjunto (el actualizador de la app
 comprueba el nombre, la versión y la suma SHA-256).
+
+## Canal de control y Stream Deck
+
+`korvex/ipc.py` define un protocolo de líneas sobre el socket de la instancia
+única (`$XDG_RUNTIME_DIR/korvex-audio-console.sock`): `action <orden>`,
+`state`, `subscribe` y `ping`. Conectar y cerrar sin mandar nada sigue
+siendo «mostrar la ventana», así que las versiones anteriores de
+`--action` siguen funcionando.
+
+- `--action` se entrega desde el lanzador **antes de importar Qt**
+  (`ipc.fast_action`): unos milisegundos en lugar de ~0,3 s.
+- `ControlServer` (hilo de la interfaz) recibe cada `state_updated`. Si no
+  hay nadie suscrito solo guarda la referencia; si lo hay, resume el estado
+  (`ipc.deck_state`: canales, micro, ducking, limitador, salida; sin
+  vúmetros) y lo manda **solo si cambió**, como mucho 4 veces por segundo.
+- Límites: 32 conexiones, líneas de 4 KB y 1 MB pendiente de escribir por
+  cliente (el que no lee se cierra).
+
+`opendeck/com.korvex.audioconsole.sdPlugin/` es el plugin de OpenDeck, en
+Python sin dependencias: habla WebSocket con OpenDeck y se suscribe a
+KORVEX. Junta los giros de una rueda (una orden cada 40 ms como mucho),
+pinta al momento lo que se toca y solo repinta una tecla o rueda si cambia
+lo que muestra. `opendeck/make_icons.py` genera sus iconos. La versión de su
+`manifest.json` debe ser la de `korvex/meta.py` (lo comprueba una prueba).

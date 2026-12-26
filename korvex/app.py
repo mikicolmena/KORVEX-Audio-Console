@@ -6,12 +6,14 @@ from typing import Optional
 
 import pulsectl
 from PyQt6.QtCore import QTimer, Qt
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtNetwork import QLocalSocket
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from korvex.autostart import migrate_legacy_install
 from korvex.backup import apply_backup
+from korvex.control_server import ControlServer
 from korvex.i18n import language, resolve, set_language, tr
+from korvex.ipc import arg_value, socket_path
 from korvex.log import log, setup_file_log
 from korvex.meta import APP_NAME, APP_VERSION
 from korvex.prefs import load_ui_prefs
@@ -23,14 +25,7 @@ from korvex.updater import is_installed_package
 
 
 def _instance_socket_path() -> str:
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    if not base or not os.path.isdir(base):
-        # Sin XDG_RUNTIME_DIR: carpeta propia (antes no se creaba y la
-        # instancia única no funcionaba)
-        base = f"/tmp/korvex-{os.getuid()}"
-        try: os.makedirs(base, mode=0o700, exist_ok=True)
-        except OSError: pass
-    return os.path.join(base, "korvex-audio-console.sock")
+    return socket_path()
 
 def _notify_running_instance(action: str = "") -> bool:
     """Si ya hay una KORVEX abierta, le pide que se muestre (o que haga
@@ -51,11 +46,7 @@ def _notify_running_instance(action: str = "") -> bool:
     return True
 
 def _arg_value(name: str) -> Optional[str]:
-    args = sys.argv[1:]
-    for i, a in enumerate(args):
-        if a == name: return args[i + 1] if i + 1 < len(args) else ""
-        if a.startswith(name + "="): return a.split("=", 1)[1]
-    return None
+    return arg_value(sys.argv[1:], name)
 
 def _other_korvex_process() -> Optional[int]:
     """PID de otra KORVEX (también versiones anteriores, que no tienen el
@@ -152,29 +143,12 @@ def main():
         sys.exit(1)
     w = MainWindow()
 
-    # Instancia única: las siguientes ejecuciones solo traen esta ventana al frente
-    server = QLocalServer(app)
-    QLocalServer.removeServer(_instance_socket_path())   # socket huérfano de un cierre brusco
-    if server.listen(_instance_socket_path()):
-        def _on_conn():
-            c = server.nextPendingConnection()
-            if c is None: return
-            buf = bytearray(); handled = []
-            def _read(): buf.extend(bytes(c.readAll()))
-            def _done():
-                if handled: return
-                handled.append(True)
-                _read()
-                msg = buf.decode(errors="replace").strip()
-                if msg.startswith("action "): w.handle_action(msg[7:].strip())
-                else: w.show_from_tray()     # abrir la app otra vez = mostrar esta
-                c.deleteLater()
-            c.readyRead.connect(_read)
-            c.disconnected.connect(_done)
-            if c.state() != QLocalSocket.LocalSocketState.ConnectedState: _done()
-        server.newConnection.connect(_on_conn)
-    else:
-        log("START", f"instancia única no disponible: {server.errorString()}")
+    # Instancia única: las siguientes ejecuciones solo traen esta ventana al
+    # frente. El mismo socket recibe las órdenes (--action, plugin de Stream
+    # Deck) y le manda el estado a quien se suscribe (ver korvex.ipc).
+    server = ControlServer(_instance_socket_path(), w.handle_action, w.show_from_tray, app)
+    if server.listen():
+        w.worker.state_updated.connect(server.on_state_updated)
 
     # Ctrl+C en la terminal o SIGTERM (apagado, kill): cerrar limpio para
     # devolver el audio del sistema a su salida original.

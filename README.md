@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.11.1-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.11.2-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -85,7 +85,8 @@ sin tocar la configuración de audio de tu sistema.
 - **Integración con Steam**: los juegos (nativos o Proton) aparecen con su nombre e icono reales, no como `wine64-preloader`; los de la **Epic Games Store** (launcher de Epic, Heroic, Legendary o Epic dentro de Lutris/Bottles), con su nombre e icono oficiales; el resto, con el nombre de su `.exe`
 - **Arranque con el sistema** y **bandeja del sistema** (opcional) desde Ajustes
 - **Atajos de teclado globales** (KDE) para todo: canales (volumen, mute, ecualizador, modo noche), micro (mute, volumen, ruido, compresor, oírte), limitador, ducking y cambiar de salida, también dentro de un juego, con **aviso en pantalla** opcional
-- **Órdenes para Stream Deck o macros**: `korvex-audio-console --action set:Gaming:50`, `mute:Discord`, `mic:mute`, `output:next`…
+- **🎛️ Stream Deck (OpenDeck)**: plugin propio. Cada rueda de una Stream Deck+ es un canal (girar = volumen, pulsar = mute) y su pantalla muestra el nombre y el volumen al momento. También hay teclas para el micro, mutear todo, ducking, limitador, salida, ecualizador y modo noche
+- **Órdenes para macros**: `korvex-audio-console --action set:Gaming:50`, `up:Gaming:2`, `mute:Discord`, `mic:mute`, `output:next`…
 - **Control rápido desde la bandeja**: mutear cada canal, todo o el micro sin abrir la ventana
 - **Juegos nuevos a su canal**: los juegos de Steam, Epic, GOG, Heroic o Lutris pueden ir solos al canal que elijas
 - **Copia de seguridad**: exporta e importa todos tus ajustes
@@ -253,7 +254,19 @@ En <b>📊 Ecualizador</b> eliges la pista (un canal o KORVEX Mic) y el modo. El
 <summary><b>¿Cómo uso los atajos de teclado?</b></summary>
 <br>
 Actívalos en <b>⚙️ Ajustes → Atajos de teclado</b> y pulsa <b>Elegir teclas…</b>: en <b>Preferencias del sistema → Atajos → KORVEX Audio Console</b> aparecen todas las acciones (mutear cada canal, subir/bajar su volumen, su ecualizador y su modo noche, mutear todo, el micro, el limitador, el ducking, cambiar de salida y mostrar la ventana) <b>sin ninguna tecla asignada</b>; tú eliges cuáles y KDE avisa si chocan con otro atajo.
-En otros escritorios crea un atajo personalizado que ejecute, por ejemplo, <code>korvex-audio-console --action mute:Gaming</code> (acciones: <code>mute:</code>, <code>up:</code>, <code>down:</code>, <code>eq:</code>, <code>night:</code> + nombre del canal, <code>set:Canal:50</code>; <code>mute:*</code>, <code>show</code>, <code>mic:mute</code>, <code>mic:up</code>, <code>mic:down</code>, <code>mic:noise</code>, <code>mic:comp</code>, <code>mic:eq</code>, <code>mic:monitor</code>, <code>limiter</code>, <code>duck</code> y <code>output:next</code>).
+En otros escritorios crea un atajo personalizado que ejecute, por ejemplo, <code>korvex-audio-console --action mute:Gaming</code> (acciones: <code>mute:</code>, <code>up:</code>, <code>down:</code>, <code>eq:</code>, <code>night:</code> + nombre del canal, <code>set:Canal:50</code>, <code>up:Canal:2</code> para subir o bajar con otro paso; <code>mute:*</code>, <code>show</code>, <code>mic:mute</code>, <code>mic:up</code>, <code>mic:down</code> (o <code>mic:up:2</code>), <code>mic:noise</code>, <code>mic:comp</code>, <code>mic:eq</code>, <code>mic:monitor</code>, <code>limiter</code>, <code>duck</code> y <code>output:next</code>).
+</details>
+
+<details>
+<summary><b>¿Cómo la uso con una Stream Deck?</b></summary>
+<br>
+Con <a href="https://github.com/nekename/OpenDeck">OpenDeck</a> (el programa para Stream Deck en Linux; mejor su paquete <code>.deb</code> que el Flatpak). En <b>⚙️ Ajustes → Stream Deck (OpenDeck)</b> pulsa <b>Instalar el plugin en OpenDeck</b> (o en una terminal: <code>korvex-audio-console --install-opendeck-plugin</code>) y reinicia OpenDeck. En su lista de acciones aparece <b>KORVEX Audio Console</b> con tres:
+<ul>
+<li><b>Canal</b>: en una rueda, girar sube o baja el volumen (con el paso que elijas, de 1 a 20 %) y pulsarla o tocar su pantalla mutea; la pantalla muestra el nombre del canal y su volumen. En una tecla, mutea y muestra el volumen.</li>
+<li><b>Micrófono</b>: igual, para KORVEX Mic o, si no lo usas, el micrófono del sistema.</li>
+<li><b>Orden</b>: mutear todo, ducking, limitador, siguiente salida, ecualizador o modo noche de un canal… La tecla se enciende cuando está activo.</li>
+</ul>
+El plugin no consulta nada en bucle: KORVEX le avisa solo cuando cambia algo, y los giros rápidos se juntan en una sola orden. Con el Flatpak de OpenDeck el plugin no llega a KORVEX salvo que le des acceso: <code>flatpak override --user --filesystem=xdg-run/korvex-audio-console.sock me.amankhanna.opendeck</code>.
 </details>
 
 <details>
@@ -280,7 +293,9 @@ KORVEX-Audio-Console/
 │   ├── audio/              #   motor de audio (hilo propio): canales, salidas, micro…
 │   ├── apps/               #   identificación de apps y juegos (Steam, Epic…) e iconos
 │   ├── ui/                 #   interfaz: ventana, páginas, diálogos y controles
+│   ├── ipc.py              #   canal de control (--action, Stream Deck)
 │   └── resources/          #   logo que usa la app
+├── opendeck/               # Plugin de KORVEX para OpenDeck (Stream Deck)
 ├── tests/                  # Pruebas automáticas (pytest)
 ├── docs/ARCHITECTURE.md    # Cómo está organizado el código
 ├── assets/                 # Logos e iconos originales

@@ -1,0 +1,162 @@
+"""Servidor del canal de control (ver korvex.ipc para el protocolo).
+
+Vive en el hilo de la interfaz. Atiende órdenes (``--action``, atajos de
+otros escritorios, plugin de Stream Deck) y, a quien se suscribe, le manda el
+estado SOLO cuando cambia: sin sondeos ni vúmetros, para no gastar CPU."""
+
+import time
+from typing import Callable, Dict, Optional
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSlot
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+
+from korvex.ipc import MAX_LINE, deck_state, encode_state
+from korvex.log import log, log_once
+from korvex.meta import APP_VERSION
+
+
+class ControlServer(QObject):
+    MAX_CLIENTS = 32                  # una Stream Deck usa 1; más es un error
+    MAX_PENDING_WRITE = 1 << 20       # un cliente que no lee: se le cierra
+    MIN_PUSH_INTERVAL = 0.25          # como mucho 4 estados por segundo
+
+    def __init__(self, path: str, on_action: Callable[[str], None],
+                 on_show: Callable[[], None], parent=None):
+        super().__init__(parent)
+        self.path = path
+        self._on_action, self._on_show = on_action, on_show
+        self._server = QLocalServer(self)
+        self._server.newConnection.connect(self._on_conn)
+        self._clients: Dict[QLocalSocket, dict] = {}
+        self._latest = None               # último AppState sin resumir
+        self._snapshot: Optional[dict] = None
+        self._encoded: bytes = b""
+        self._dirty = False               # hay un resumen nuevo sin mandar
+        self._last_push = 0.0
+        self._push_timer = QTimer(self); self._push_timer.setSingleShot(True)
+        self._push_timer.timeout.connect(self._push)
+
+    # ---------------- Servidor ----------------
+    def listen(self) -> bool:
+        QLocalServer.removeServer(self.path)    # socket huérfano de un cierre brusco
+        if self._server.listen(self.path): return True
+        log("START", f"instancia única no disponible: {self._server.errorString()}")
+        return False
+
+    def close(self):
+        for c in list(self._clients): c.abort()
+        self._server.close()
+
+    def subscribers(self) -> int:
+        return sum(1 for st in self._clients.values() if st["sub"])
+
+    def _on_conn(self):
+        while True:
+            c = self._server.nextPendingConnection()
+            if c is None: return
+            if len(self._clients) >= self.MAX_CLIENTS:
+                log_once("IPC", "demasiadas conexiones a la vez; se rechaza una")
+                c.abort(); c.deleteLater(); continue
+            self._clients[c] = {"buf": bytearray(), "lines": 0, "sub": False, "done": False}
+            c.readyRead.connect(lambda c=c: self._on_read(c))
+            c.disconnected.connect(lambda c=c: self._on_disconnected(c))
+            if c.state() != QLocalSocket.LocalSocketState.ConnectedState:
+                # Se conectó y cerró antes de llegar aquí (p. ej. abrir la app otra vez)
+                self._on_disconnected(c)
+
+    def _on_read(self, c: QLocalSocket):
+        st = self._clients.get(c)
+        if st is None: return
+        st["buf"].extend(bytes(c.readAll()))
+        while True:
+            nl = st["buf"].find(b"\n")
+            if nl < 0: break
+            line = bytes(st["buf"][:nl]); del st["buf"][:nl + 1]
+            self._handle_line(c, st, line)
+            if c not in self._clients: return       # cerrado mientras tanto
+        if len(st["buf"]) > MAX_LINE:
+            log_once("IPC", "línea demasiado larga: se cierra la conexión")
+            self._drop(c)
+
+    def _on_disconnected(self, c: QLocalSocket):
+        st = self._clients.get(c)
+        if st is None or st["done"]: return
+        st["done"] = True
+        try: st["buf"].extend(bytes(c.readAll()))
+        except Exception: pass
+        rest = bytes(st["buf"]).strip(); st["buf"].clear()
+        if rest and len(rest) <= MAX_LINE:
+            self._handle_line(c, st, rest)          # última orden sin «\n»
+        elif st["lines"] == 0:
+            self._on_show()                         # abrir la app otra vez = mostrar esta
+        self._clients.pop(c, None)
+        c.deleteLater()
+
+    def _drop(self, c: QLocalSocket):
+        st = self._clients.pop(c, None)
+        if st is not None: st["done"] = True
+        c.abort(); c.deleteLater()
+
+    # ---------------- Órdenes ----------------
+    def _handle_line(self, c: QLocalSocket, st: dict, raw: bytes):
+        st["lines"] += 1
+        line = raw.decode("utf-8", "replace").strip()
+        if not line: return
+        cmd, _sep, arg = line.partition(" ")
+        if cmd == "action":
+            self._on_action(arg.strip())
+        elif cmd == "state":
+            self._send(c, self._current())
+        elif cmd == "subscribe":
+            if not st["sub"]:
+                st["sub"] = True
+                log("IPC", f"cliente suscrito al estado (Stream Deck…): {self.subscribers()}")
+            self._send(c, self._current())
+        elif cmd == "ping":
+            self._send(c, b"pong\n")
+        else:
+            log_once("IPC", f"orden desconocida: {cmd[:40]!r}")
+
+    def _send(self, c: QLocalSocket, data: bytes):
+        if c.state() != QLocalSocket.LocalSocketState.ConnectedState: return
+        if c.bytesToWrite() > self.MAX_PENDING_WRITE:
+            log_once("IPC", "un cliente no lee lo que se le manda: se cierra")
+            self._drop(c); return
+        c.write(data)
+
+    # ---------------- Estado ----------------
+    @pyqtSlot(object)
+    def on_state_updated(self, state):
+        """Cada sondeo del motor (250 ms). Si nadie está suscrito solo se
+        guarda la referencia (coste cero); si no, se manda solo si cambió."""
+        self._latest = state
+        if any(st["sub"] for st in self._clients.values()):
+            if self._refresh() and not self._push_timer.isActive():
+                wait = self.MIN_PUSH_INTERVAL - (time.monotonic() - self._last_push)
+                if wait <= 0: self._push()
+                else: self._push_timer.start(int(wait * 1000) + 1)
+
+    def _current(self) -> bytes:
+        """El último estado codificado (calculado ahora si hacía falta)."""
+        self._refresh()
+        return self._encoded or encode_state(None)
+
+    def _refresh(self) -> bool:
+        """Recalcula el resumen del último estado. True si cambió."""
+        state, self._latest = self._latest, None
+        if state is None: return False
+        try: snap = deck_state(state, APP_VERSION)
+        except Exception as e:
+            log_once("IPC", f"estado: {e}"); return False
+        if snap == self._snapshot: return False
+        self._snapshot = snap
+        self._encoded = encode_state(snap)
+        self._dirty = True
+        return True
+
+    def _push(self):
+        if not self._dirty: return
+        self._dirty = False
+        self._last_push = time.monotonic()
+        for c, st in list(self._clients.items()):
+            if st["sub"]: self._send(c, self._encoded)

@@ -1,0 +1,135 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>KORVEX</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 10px 12px; background: #15151C; color: #ECECF1;
+         font: 13px "Inter", "Segoe UI", ui-sans-serif, sans-serif; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  label { width: 90px; color: #8B8B9E; flex: none; }
+  select, input { flex: 1; min-width: 0; background: #1F1F2A; color: #ECECF1;
+                  border: 1px solid #2A2A35; border-radius: 6px; padding: 5px 6px; font: inherit; }
+  input[type=range] { padding: 0; accent-color: #5E6AD2; }
+  .val { width: 40px; text-align: right; flex: none; }
+  .hint { color: #8B8B9E; font-size: 12px; margin-top: 10px; line-height: 1.4; }
+  .warn { color: #E54D4D; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="row" id="row-command" hidden>
+    <label for="command" data-t="command">Orden</label>
+    <select id="command"></select>
+  </div>
+  <div class="row" id="row-channel" hidden>
+    <label for="channel" data-t="channel">Canal</label>
+    <select id="channel"></select>
+  </div>
+  <div class="row" id="row-step" hidden>
+    <label for="step" data-t="step">Paso</label>
+    <input id="step" type="range" min="1" max="20" value="2">
+    <span class="val" id="step-val">2 %</span>
+  </div>
+  <div class="hint" id="hint"></div>
+
+<script>
+"use strict";
+const T = {
+  es: { command: "Orden", channel: "Canal", step: "Paso", pick: "— Elige un canal —",
+        closed: "KORVEX Audio Console no está abierto: ábrelo para ver tus canales.",
+        hint_channel: "Rueda: girar = volumen, pulsar o tocar la pantalla = mute. Tecla: mute.",
+        hint_mic: "KORVEX Mic si está activado; si no, el micrófono del sistema.",
+        cmds: { "mute:*": "Mutear / desmutear todo", "mic:mute": "Micrófono: mute",
+                "mic:noise": "Micrófono: reducción de ruido", "mic:comp": "Micrófono: compresor",
+                "mic:monitor": "Micrófono: oírte", "duck": "Ducking sí / no",
+                "limiter": "Limitador sí / no", "output:next": "Siguiente salida de audio",
+                "eq": "Ecualizador de un canal sí / no", "night": "Modo noche de un canal",
+                "show": "Mostrar / ocultar KORVEX" } },
+  en: { command: "Command", channel: "Channel", step: "Step", pick: "— Pick a channel —",
+        closed: "KORVEX Audio Console is not running: open it to see your channels.",
+        hint_channel: "Dial: turn = volume, press or touch the screen = mute. Key: mute.",
+        hint_mic: "KORVEX Mic if enabled; otherwise the system microphone.",
+        cmds: { "mute:*": "Mute / unmute everything", "mic:mute": "Microphone: mute",
+                "mic:noise": "Microphone: noise reduction", "mic:comp": "Microphone: compressor",
+                "mic:monitor": "Microphone: hear yourself", "duck": "Ducking on / off",
+                "limiter": "Limiter on / off", "output:next": "Next audio output",
+                "eq": "Channel equalizer on / off", "night": "Channel night mode",
+                "show": "Show / hide KORVEX" } },
+};
+const NEEDS_CHANNEL = ["eq", "night"];
+let ws, uuid, action, context, settings = {}, lang = "es", channels = [], connected = false;
+const $ = (id) => document.getElementById(id);
+
+function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function save() { send({ event: "setSettings", context: uuid, payload: settings }); }
+function t(k) { return (T[lang] || T.en)[k]; }
+
+function fillChannels() {
+  const sel = $("channel"); sel.textContent = "";
+  const opt0 = new Option(t("pick"), ""); sel.add(opt0);
+  for (const c of channels) sel.add(new Option(c.name, c.id));
+  // Un canal guardado que ahora no existe (KORVEX cerrado): se mantiene
+  if (settings.channel && !channels.some((c) => c.id === settings.channel))
+    sel.add(new Option(settings.name || settings.channel, settings.channel));
+  sel.value = settings.channel || "";
+}
+
+function render() {
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
+  const isChan = action.endsWith(".channel"), isMic = action.endsWith(".mic");
+  const isCmd = action.endsWith(".command");
+  $("row-command").hidden = !isCmd;
+  $("row-step").hidden = isCmd;
+  $("row-channel").hidden = !(isChan || (isCmd && NEEDS_CHANNEL.includes(settings.command)));
+  if (isCmd) {
+    const sel = $("command"); sel.textContent = "";
+    for (const [k, v] of Object.entries(t("cmds"))) sel.add(new Option(v, k));
+    sel.value = settings.command || "mute:*";
+  }
+  const step = Math.max(1, Math.min(20, parseInt(settings.step || 2, 10) || 2));
+  $("step").value = step; $("step-val").textContent = step + " %";
+  fillChannels();
+  const hint = $("hint");
+  hint.textContent = !connected ? t("closed") : isMic ? t("hint_mic") : isChan ? t("hint_channel") : "";
+  hint.classList.toggle("warn", !connected);
+}
+
+$("command").addEventListener("change", (e) => { settings.command = e.target.value; save(); render(); });
+$("channel").addEventListener("change", (e) => {
+  settings.channel = e.target.value;
+  const c = channels.find((x) => x.id === e.target.value);
+  settings.name = c ? c.name : "";
+  save();
+});
+$("step").addEventListener("input", (e) => { $("step-val").textContent = e.target.value + " %"; });
+$("step").addEventListener("change", (e) => { settings.step = parseInt(e.target.value, 10); save(); });
+
+function connect(port, inUUID, registerEvent, info, actionInfo) {
+  uuid = inUUID;
+  try { const ai = JSON.parse(actionInfo); action = ai.action || ""; context = ai.context;
+        settings = (ai.payload && ai.payload.settings) || {}; } catch (e) { action = ""; }
+  try { const i = JSON.parse(info); lang = String(i.application.language || "en").startsWith("es") ? "es" : "en"; } catch (e) {}
+  render();
+  ws = new WebSocket("ws://127.0.0.1:" + port);
+  ws.onopen = () => {
+    send({ event: registerEvent, uuid: inUUID });
+    send({ event: "sendToPlugin", action: action, context: inUUID, payload: { request: "channels" } });
+  };
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.event === "sendToPropertyInspector" && m.payload) {
+      channels = m.payload.channels || []; connected = !!m.payload.connected;
+      if (m.payload.lang) lang = m.payload.lang;
+      render();
+    } else if (m.event === "didReceiveSettings" && m.payload) {
+      settings = m.payload.settings || {}; render();
+    }
+  };
+}
+window.connectElgatoStreamDeckSocket = connect;
+window.connectOpenActionSocket = connect;
+</script>
+</body>
+</html>

@@ -11,7 +11,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from korvex.app import main  # noqa: E402
-
 if __name__ == "__main__":
+    # --action con la app ya abierta: se entrega sin cargar Qt (milisegundos
+    # en vez de ~0,3 s; importa con las ruedas de una Stream Deck)
+    from korvex.ipc import fast_action  # noqa: E402
+    if fast_action(sys.argv[1:]):
+        sys.exit(0)
+    if "--install-opendeck-plugin" in sys.argv[1:]:
+        from korvex.opendeck import cli_install  # noqa: E402
+        sys.exit(cli_install())
+    from korvex.app import main  # noqa: E402
     main()

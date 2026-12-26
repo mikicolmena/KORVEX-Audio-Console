@@ -169,7 +169,7 @@ class ChannelsMixin:
     @pyqtSlot(str, str, int)
     def channel_action(self, action, channel, value=-1):
         """Atajos, --action y bandeja: "mute", "up", "down", "set" (con `value`
-        0-100), "eq" o "night" sobre un canal (por nombre visible o sink); canal "*" +
+        0-100; en up/down, `value` > 0 es el paso), "eq" o "night" sobre un canal (por nombre visible o sink); canal "*" +
         "mute" = mutear/desmutear todos. Avisa del resultado (action_feedback)."""
         sinks = list(self._channel_volumes)
         if channel == "*" and action == "mute":
@@ -200,7 +200,8 @@ class ChannelsMixin:
                 if value is None or value < 0: return
                 new_vol = value
             else:
-                new_vol = cur + (STEP if action == "up" else -STEP)
+                step = value if value is not None and 0 < value <= 100 else STEP
+                new_vol = cur + (step if action == "up" else -step)
             self.set_volume(sn, new_vol)
         else:
             log("ACTION", f"acción desconocida: {action!r}"); return
