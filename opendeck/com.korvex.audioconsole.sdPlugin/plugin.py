@@ -17,7 +17,7 @@ dos ruedas del mismo canal), con el volumen exacto que se ve.
 Consumo: un proceso dormido casi siempre.
 """
 
-import asyncio, base64, hashlib, json, os, struct, sys, time, zlib
+import asyncio, base64, hashlib, json, os, socket, struct, sys, time, zlib
 
 ACTION_CHANNEL = "com.korvex.audioconsole.channel"
 ACTION_MIC = "com.korvex.audioconsole.mic"
@@ -35,7 +35,7 @@ MAX_FRAME = 16 << 20
 MAX_STATE_LINE = 1 << 20
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 HERE = os.path.dirname(os.path.abspath(__file__))
-# OpenDeck en Flatpak: sin permiso no ve el socket de KORVEX (el panel lo explica)
+# OpenDeck en Flatpak no ve el socket de KORVEX: entra por el abstracto (KORVEX ≥ 1.11.4)
 IN_FLATPAK = os.path.exists("/.flatpak-info")
 
 TEXTS = {
@@ -83,6 +83,32 @@ def korvex_socket_path() -> str:
     if not base or not os.path.isdir(base):
         base = f"/tmp/korvex-{os.getuid()}"
     return os.path.join(base, "korvex-audio-console.sock")
+
+
+def korvex_abstract_name() -> str:
+    """El mismo que korvex.ipc.abstract_name()."""
+    return f"korvex-audio-console.{os.getuid()}"
+
+
+async def open_korvex(path: str, abstract):
+    """Conecta con KORVEX: su socket de siempre y, si no se ve (OpenDeck en
+    Flatpak), el abstracto. En este último se comprueba que al otro lado hay
+    un proceso de tu usuario: el nombre lo podría ocupar otro usuario."""
+    try:
+        return await asyncio.open_unix_connection(path, limit=MAX_STATE_LINE)
+    except (FileNotFoundError, PermissionError, ConnectionRefusedError):
+        if not abstract: raise
+    reader, writer = await asyncio.open_unix_connection("\0" + abstract, limit=MAX_STATE_LINE)
+    sock = writer.get_extra_info("socket")
+    try:
+        _pid, uid, _gid = struct.unpack("3i", sock.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+    except OSError:
+        uid = -1
+    if uid != os.getuid():
+        writer.close()
+        raise ConnectionRefusedError("el socket abstracto de KORVEX no es de tu usuario")
+    return reader, writer
 
 
 def parse_args(argv):
@@ -429,13 +455,14 @@ def command_for(settings: dict) -> str:
 # =============================================================================
 class Plugin:
     def __init__(self, port: int, uuid: str, register_event: str, info: dict, ws_factory=None,
-                 korvex_path: str = None, images: KeyImages = None):
+                 korvex_path: str = None, images: KeyImages = None, korvex_abstract=""):
         self.port, self.uuid, self.register_event = port, uuid, register_event
         lang = ((info or {}).get("application") or {}).get("language", "en")
         self.lang = "es" if str(lang).startswith("es") else "en"
         self.ws = None
         self._ws_factory = ws_factory or (lambda: WebSocket.connect("127.0.0.1", port))
         self.korvex_path = korvex_path or korvex_socket_path()
+        self.korvex_abstract = korvex_abstract_name() if korvex_abstract == "" else korvex_abstract
         self.images = images or KeyImages()
         self.kw = None                       # escritor del socket de KORVEX
         self.state = None                    # último estado de KORVEX (None = cerrado)
@@ -521,7 +548,7 @@ class Plugin:
         await self.ws.send({"event": "sendToPropertyInspector", "action": action, "context": ctx,
                             "payload": {"channels": chans, "outputs": outs,
                                         "connected": self.state is not None,
-                                        "flatpak": IN_FLATPAK and not os.path.exists(self.korvex_path),
+                                        "flatpak": IN_FLATPAK,
                                         "proto": self.proto, "lang": self.lang}})
 
     # ---------------- Tocar: se ve al momento y se manda junto ----------------
@@ -685,8 +712,7 @@ class Plugin:
         wait = 1.0
         while True:
             try:
-                reader, self.kw = await asyncio.open_unix_connection(self.korvex_path,
-                                                                     limit=MAX_STATE_LINE)
+                reader, self.kw = await open_korvex(self.korvex_path, self.korvex_abstract)
                 self.kw.write(b"subscribe\n"); await self.kw.drain()
                 wait = 1.0
                 while True:

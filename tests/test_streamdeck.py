@@ -195,7 +195,7 @@ def server(qapp, tmp_path):
     from korvex.control_server import ControlServer
     calls = {"action": [], "show": 0}
     srv = ControlServer(str(tmp_path / "k.sock"), calls["action"].append,
-                        lambda: calls.__setitem__("show", calls["show"] + 1))
+                        lambda: calls.__setitem__("show", calls["show"] + 1), abstract=None)
     assert srv.listen()
     srv.calls = calls
     yield srv
@@ -443,7 +443,7 @@ def test_plugin_end_to_end(tmp_path):
         wsrv = await _fake_opendeck(events, sent, ready)
         port = await ready
         plugin = p.Plugin(port, "uuid-1", "registerPlugin", {"application": {"language": "es"}},
-                          korvex_path=k_path)
+                          korvex_abstract=None, korvex_path=k_path)
         run = asyncio.ensure_future(plugin.run())
         for _ in range(100):
             if plugin.state is not None: break

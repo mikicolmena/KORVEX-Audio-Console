@@ -2,7 +2,7 @@
   "Name": "KORVEX Audio Console",
   "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal, del micrófono y de la doble salida con las ruedas o las teclas, y órdenes rápidas (mutear todo, ducking, limitador, salidas, ecualizador, modo noche…).",
   "Author": "mikicolmena",
-  "Version": "1.11.3",
+  "Version": "1.11.4",
   "SDKVersion": 2,
   "URL": "https://github.com/mikicolmena/KORVEX-Audio-Console",
   "Icon": "icons/plugin",

@@ -10,7 +10,7 @@ from typing import Callable, Dict, Optional
 from PyQt6.QtCore import QObject, QTimer, pyqtSlot
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
-from korvex.ipc import MAX_LINE, deck_state, encode_state
+from korvex.ipc import MAX_LINE, abstract_name, deck_state, encode_state, peer_allowed
 from korvex.log import log, log_once
 from korvex.meta import APP_VERSION
 
@@ -24,12 +24,15 @@ class ControlServer(QObject):
     ACTION_RATE, ACTION_BURST = 100.0, 200.0
 
     def __init__(self, path: str, on_action: Callable[[str], None],
-                 on_show: Callable[[], None], parent=None):
+                 on_show: Callable[[], None], parent=None, abstract: Optional[str] = ""):
         super().__init__(parent)
         self.path = path
         self._on_action, self._on_show = on_action, on_show
         self._server = QLocalServer(self)
-        self._server.newConnection.connect(self._on_conn)
+        self._server.newConnection.connect(lambda: self._on_conn(self._server, False))
+        # Socket abstracto para OpenDeck en Flatpak (ver korvex.ipc). None = sin él
+        self.abstract = abstract_name() if abstract == "" else abstract
+        self._abstract: Optional[QLocalServer] = None
         self._clients: Dict[QLocalSocket, dict] = {}
         self._latest = None               # último AppState sin resumir
         self._snapshot: Optional[dict] = None
@@ -42,21 +45,40 @@ class ControlServer(QObject):
     # ---------------- Servidor ----------------
     def listen(self) -> bool:
         QLocalServer.removeServer(self.path)    # socket huérfano de un cierre brusco
-        if self._server.listen(self.path): return True
-        log("START", f"instancia única no disponible: {self._server.errorString()}")
-        return False
+        if not self._server.listen(self.path):
+            log("START", f"instancia única no disponible: {self._server.errorString()}")
+            return False
+        self._listen_abstract()
+        return True
+
+    def _listen_abstract(self):
+        """Opcional: si falla (nombre ocupado por otro usuario…), todo sigue
+        igual salvo OpenDeck en Flatpak sin el permiso extra."""
+        if not self.abstract: return
+        srv = QLocalServer(self)
+        srv.setSocketOptions(QLocalServer.SocketOption.AbstractNamespaceOption)
+        if srv.listen(self.abstract):
+            srv.newConnection.connect(lambda: self._on_conn(srv, True))
+            self._abstract = srv
+        else:
+            log("IPC", f"socket para OpenDeck en Flatpak no disponible: {srv.errorString()}")
+            srv.deleteLater()
 
     def close(self):
         for c in list(self._clients): c.abort()
         self._server.close()
+        if self._abstract is not None: self._abstract.close()
 
     def subscribers(self) -> int:
         return sum(1 for st in self._clients.values() if st["sub"])
 
-    def _on_conn(self):
+    def _on_conn(self, server: QLocalServer, check: bool):
         while True:
-            c = self._server.nextPendingConnection()
+            c = server.nextPendingConnection()
             if c is None: return
+            if check and not peer_allowed(int(c.socketDescriptor())):
+                log_once("IPC", "conexión rechazada en el socket abstracto (otro usuario u otra app)")
+                c.abort(); c.deleteLater(); continue
             if len(self._clients) >= self.MAX_CLIENTS:
                 log_once("IPC", "demasiadas conexiones a la vez; se rechaza una")
                 c.abort(); c.deleteLater(); continue

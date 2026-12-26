@@ -16,14 +16,65 @@ Cliente -> KORVEX
 
 Conectar y cerrar sin mandar nada = mostrar la ventana (lo de siempre).
 El socket vive en XDG_RUNTIME_DIR (solo lo puede abrir tu usuario).
+
+OpenDeck en Flatpak no ve XDG_RUNTIME_DIR, pero comparte la red del equipo y
+con ella los sockets Unix «abstractos». Por eso KORVEX abre además uno
+abstracto (``abstract_name()``) al que solo dejamos entrar a procesos de tu
+usuario que no estén en un Flatpak o que sean el Flatpak de OpenDeck
+(``peer_allowed``). El plugin, a su vez, comprueba que al otro lado hay un
+proceso de tu usuario.
 """
 
-import json, os, socket, time
+import configparser, json, os, socket, struct, time
 from typing import List, Optional
 
 PROTOCOL_VERSION = 2   # 2: mic:set, second:*, output:<salida>; outputs y second en el estado
 MAX_LINE = 4096              # una orden nunca es tan larga: más es basura
 SOCKET_NAME = "korvex-audio-console.sock"
+# Flatpaks que pueden entrar por el socket abstracto (OpenDeck en Flathub)
+ALLOWED_FLATPAKS = frozenset({"me.amankhanna.opendeck"})
+
+
+def abstract_name() -> str:
+    """Nombre del socket abstracto (sin el «\\0» inicial). Lleva el uid
+    porque el espacio abstracto lo comparten todos los usuarios del equipo."""
+    return f"korvex-audio-console.{os.getuid()}"
+
+
+def peer_cred(fd: int):
+    """(pid, uid, gid) del proceso al otro lado de un socket Unix."""
+    with socket.socket(fileno=os.dup(fd)) as s:
+        return struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                struct.calcsize("3i")))
+
+
+def flatpak_app(pid: int) -> Optional[str]:
+    """Id del Flatpak en el que corre ``pid``; "" si no es un Flatpak.
+    None si no se puede saber (proceso ya cerrado, sin permiso…)."""
+    root = f"/proc/{pid}/root"
+    try:
+        with open(os.path.join(root, ".flatpak-info"), encoding="utf-8") as f:
+            text = f.read(65536)
+    except FileNotFoundError:
+        return "" if os.path.isdir(root) else None
+    except OSError:
+        return None
+    cp = configparser.ConfigParser(interpolation=None)
+    try: cp.read_string(text)
+    except configparser.Error: return None
+    # Una app lleva [Application]; un runtime lanzado a pelo solo [Runtime]
+    return (cp.get("Application", "name", fallback=None)
+            or cp.get("Runtime", "name", fallback=None))
+
+
+def peer_allowed(fd: int) -> bool:
+    """¿Puede usar el socket abstracto quien se acaba de conectar? Tu usuario
+    y, si va en un Flatpak, solo OpenDeck (otras apps en Flatpak con red no)."""
+    try: pid, uid, _gid = peer_cred(fd)
+    except OSError: return False
+    if uid != os.getuid() or pid <= 0: return False
+    app = flatpak_app(pid)
+    return app == "" or app in ALLOWED_FLATPAKS
 
 
 def socket_path() -> str:

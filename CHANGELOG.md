@@ -3,6 +3,15 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.4] — 2026-12-26 · Stream Deck con OpenDeck en Flatpak
+
+#### Arreglos
+
+- **🎛️ OpenDeck en Flatpak ya se conecta con KORVEX sin hacer nada.** Antes el sandbox del Flatpak no dejaba al plugin ver KORVEX y había que dar un permiso a mano con `flatpak override`. Ahora KORVEX abre también un canal que el Flatpak de OpenDeck sí ve, y solo deja entrar a tu usuario y al propio OpenDeck (otras apps en Flatpak, no). El plugin, a su vez, comprueba que al otro lado está tu KORVEX.
+- El panel de la acción ya no pide el comando de `flatpak override`: si no conecta, te dice que abras o actualices KORVEX.
+- Probado dentro de un sandbox Flatpak real con el mismo runtime y permisos que OpenDeck (GNOME 50, Python 3.13).
+- 595 pruebas superadas.
+
 ## [1.11.3] — 2026-12-26 · Stream Deck a fondo y a prueba de locuras
 
 #### Novedades

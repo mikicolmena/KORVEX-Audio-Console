@@ -175,7 +175,7 @@ def server(qapp, tmp_path):
     from korvex.control_server import ControlServer
     calls = {"action": [], "show": 0}
     srv = ControlServer(str(tmp_path / "k.sock"), calls["action"].append,
-                        lambda: calls.__setitem__("show", calls["show"] + 1))
+                        lambda: calls.__setitem__("show", calls["show"] + 1), abstract=None)
     assert srv.listen()
     srv.calls = calls
     yield srv
@@ -317,7 +317,7 @@ def test_plugin_two_dials_crazy(tmp_path):
         wsrv = await _fake_opendeck(events, sent, ready)
         port = await ready
         plugin = p.Plugin(port, "uuid", "registerPlugin", {"application": {"language": "es"}},
-                          korvex_path=k_path)
+                          korvex_abstract=None, korvex_path=k_path)
         run = asyncio.ensure_future(plugin.run())
         for _ in range(200):
             if plugin.state is not None: break
@@ -405,7 +405,7 @@ def test_plugin_survives_korvex_garbage(tmp_path):
         ksrv = await asyncio.start_unix_server(korvex, k_path)
         events, sent, ready = asyncio.Queue(), [], asyncio.get_running_loop().create_future()
         wsrv = await _fake_opendeck(events, sent, ready)
-        plugin = p.Plugin(await ready, "uuid", "registerPlugin", {}, korvex_path=k_path)
+        plugin = p.Plugin(await ready, "uuid", "registerPlugin", {}, korvex_abstract=None, korvex_path=k_path)
         run = asyncio.ensure_future(plugin.run())
         # OpenDeck también manda cosas raras
         for ev in ({"event": "dialRotate", "context": "nadie"}, {"event": "willAppear"},
@@ -447,7 +447,7 @@ def test_plugin_keys(tmp_path):
         events, sent, ready = asyncio.Queue(), [], asyncio.get_running_loop().create_future()
         wsrv = await _fake_opendeck(events, sent, ready)
         plugin = p.Plugin(await ready, "uuid", "registerPlugin", {"application": {"language": "es"}},
-                          korvex_path=k_path)
+                          korvex_abstract=None, korvex_path=k_path)
         run = asyncio.ensure_future(plugin.run())
         for _ in range(200):
             if plugin.state is not None: break

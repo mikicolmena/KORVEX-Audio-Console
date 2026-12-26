@@ -240,6 +240,16 @@ siendo «mostrar la ventana», así que las versiones anteriores de
 - Protocolo 2 (1.11.3): `mic:set`, `second:*` y `output:<salida>`, y en el
   estado `outputs`, `output_id`, `second` y el ecualizador del micro. El
   plugin mira `v` del estado y con un KORVEX antiguo usa lo que había.
+- **OpenDeck en Flatpak** (1.11.4) no ve `XDG_RUNTIME_DIR`, pero comparte la
+  red del equipo (`--share=network`) y con ella los sockets Unix
+  abstractos. `ControlServer` abre también `@korvex-audio-console.<uid>`
+  y a cada conexión le mira `SO_PEERCRED`: solo pasa tu uid y, si el
+  proceso va en un Flatpak (`/proc/<pid>/root/.flatpak-info`), solo
+  `me.amankhanna.opendeck` (`ipc.peer_allowed`). El plugin prueba primero
+  el socket de siempre y, si no lo ve, el abstracto, comprobando que el
+  servidor es de su uid (otro usuario podría ocupar el nombre). Si el
+  nombre está ocupado, KORVEX sigue igual sin él. Probado en un sandbox
+  real con el runtime de OpenDeck (`tests/test_streamdeck_flatpak.py`).
 
 `opendeck/com.korvex.audioconsole.sdPlugin/` es el plugin de OpenDeck, en
 Python sin dependencias: habla WebSocket con OpenDeck y se suscribe a
