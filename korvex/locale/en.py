@@ -563,4 +563,14 @@ EN = {
     "No se pudo instalar el plugin:\n{error}": "Could not install the plugin:\n{error}",
     "Plugin instalado en:\n{path}\n\nReinicia OpenDeck para que lo cargue.":
         "Plugin installed in:\n{path}\n\nRestart OpenDeck so it loads it.",
+    # Stream Deck 1.11.3: órdenes nuevas
+    "pasar a esa salida de audio": "switch to that audio output",
+    "volumen exacto del micrófono": "exact microphone volume",
+    "doble salida sí / no": "dual output on / off",
+    "volumen de la doble salida": "dual output volume",
+    "Esa salida no está conectada: {name}": "That output is not connected: {name}",
+    "La doble salida no está configurada (Salida Maestra)":
+        "Dual output is not set up (Master Output)",
+    "Doble salida {state}": "Dual output {state}",
+    "Doble salida": "Dual output",
 }

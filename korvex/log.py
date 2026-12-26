@@ -3,6 +3,7 @@
 suele arrancar sin terminal, desde el menú o con el sistema)."""
 
 import os
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -80,3 +81,27 @@ def log_once(tag: str, msg: str):
         _logged_once[key] = None
         if len(_logged_once) > LOG_ONCE_MAX: _logged_once.popitem(last=False)
     log(tag, msg)
+
+
+def install_excepthook():
+    """Un error que se escapa de un slot de Qt (o del hilo de audio) va al
+    registro de KORVEX, no solo a la terminal: abierta desde el menú o la
+    bandeja nadie lo veía. Cada error distinto se apunta una vez (con su
+    traza) para no llenar el disco si se repite cada sondeo. La app sigue
+    (algunas versiones de PyQt, sin un sys.excepthook propio, la abortan)."""
+    import traceback
+
+    def hook(etype, value, tb):
+        if issubclass(etype, KeyboardInterrupt):
+            sys.__excepthook__(etype, value, tb); return
+        where = traceback.extract_tb(tb)[-1] if tb else None
+        at = f" ({os.path.basename(where.filename)}:{where.lineno} {where.name})" if where else ""
+        key = f"{etype.__name__}: {value}{at}"
+        with _once_lock:
+            first = key not in _logged_once
+        log_once("ERROR", f"error no controlado: {key}")
+        if first:
+            for line in "".join(traceback.format_exception(etype, value, tb)).rstrip().splitlines():
+                log("ERROR", line)
+
+    sys.excepthook = hook

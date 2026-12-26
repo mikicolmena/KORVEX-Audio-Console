@@ -288,23 +288,26 @@ class GraphMixin:
                 if si.index == si_index: si_info = si; break
         except Exception: return False
         if si_info is None: return False
-        moved = False
-        if HAS_PACTL:
+        # Primero por la conexión que ya está abierta (al momento, sin lanzar
+        # procesos); pactl solo de respaldo y con poco tiempo: esto corre en
+        # el hilo de audio y un pactl colgado lo paraba hasta 3 s
+        moved, err = False, None
+        idx = self._get_sink_index(target_sink_name)
+        if idx is not None:
+            try:
+                self.pulse.sink_input_move(si_index, idx)
+                moved = True
+            except Exception as e:
+                err = e
+        if not moved and HAS_PACTL:
             try:
                 r = subprocess.run(
                     ["pactl", "move-sink-input", str(si_index), target_sink_name],
-                    capture_output=True, text=True, timeout=3)
-                if r.returncode == 0: moved = True
+                    capture_output=True, text=True, timeout=1)
+                moved = r.returncode == 0
             except Exception: pass
-        if not moved:
-            idx = self._get_sink_index(target_sink_name)
-            if idx is not None:
-                try:
-                    self.pulse.sink_input_move(si_index, idx)
-                    moved = True
-                except Exception as e:
-                    if not is_index_error(e):
-                        log_once("MOVE", f"{si_index} -> {target_sink_name}: {e}")
+        if not moved and err is not None and not is_index_error(err):
+            log_once("MOVE", f"{si_index} -> {target_sink_name}: {err}")
         return moved
 
     def _get_current_channels_raw(self, sinks=None):

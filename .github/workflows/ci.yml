@@ -42,4 +42,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: deb
-          path: korvex-audio-console_*_all.deb
+          path: |
+            korvex-audio-console_*_all.deb
+            com.korvex.audioconsole.sdPlugin.zip

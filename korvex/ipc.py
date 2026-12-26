@@ -18,10 +18,10 @@ Conectar y cerrar sin mandar nada = mostrar la ventana (lo de siempre).
 El socket vive en XDG_RUNTIME_DIR (solo lo puede abrir tu usuario).
 """
 
-import json, os, socket
+import json, os, socket, time
 from typing import List, Optional
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2   # 2: mic:set, second:*, output:<salida>; outputs y second en el estado
 MAX_LINE = 4096              # una orden nunca es tan larga: más es basura
 SOCKET_NAME = "korvex-audio-console.sock"
 
@@ -50,14 +50,22 @@ def send_action(spec: str, timeout: float = 0.5, path: Optional[str] = None) -> 
     spec = " ".join((spec or "").split()) or "show"     # una sola línea
     data = f"action {spec}\n".encode("utf-8", "replace")
     if len(data) > MAX_LINE: return False
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            s.connect(path or socket_path())
-            s.sendall(data)
-        return True
-    except OSError:
-        return False
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(timeout)
+                s.connect(path or socket_path())
+                s.sendall(data)
+            return True
+        except (BlockingIOError, InterruptedError):
+            # La cola del socket está llena (muchas órdenes a la vez, p. ej. una
+            # macro): un socket Unix con timeout no espera, falla al momento.
+            # Se reintenta un poco en vez de caer al camino lento con Qt.
+            if time.monotonic() >= deadline: return False
+            time.sleep(0.005)
+        except OSError:
+            return False
 
 
 def fast_action(argv: List[str]) -> bool:
@@ -89,16 +97,31 @@ def deck_state(state, app_version: str = "") -> dict:
            "mute": bool(m.get("mute")) if korvex_mic else bool(m.get("system_mute")),
            "volume": int(m.get("volume", 100)) if korvex_mic else m.get("system_volume"),
            "noise": bool(m.get("noise_enabled")), "comp": bool(m.get("comp")),
-           "monitor": bool(m.get("monitor"))}
+           "monitor": bool(m.get("monitor")),
+           "eq": korvex_mic and _eq_on(m.get("eq_mode"), m.get("eq"), m.get("eq_pro")),
+           "eq_bypass": bool(m.get("eq_bypass"))}
     duck = state.ducking or {}
     out = state.current_output_sink or ""
-    out_desc = next((d.get("description", "") for d in state.physical_sinks or []
-                     if d.get("name") == out), out)
+    phys = [d for d in state.physical_sinks or [] if d.get("name")]
+    out_desc = next((d.get("description", "") for d in phys if d.get("name") == out), out)
+    sc = getattr(state, "second_output", None) or {}
     return {"v": PROTOCOL_VERSION, "app": app_version, "channels": chans, "mic": mic,
             "ducking": bool(duck.get("enabled")),
             "ducking_ready": bool(duck.get("trigger")) and bool(duck.get("targets")),
             "limiter": bool((state.limiter or {}).get("enabled")),
-            "output": out_desc}
+            "output": out_desc, "output_id": out,
+            "outputs": [{"id": d["name"], "name": d.get("description") or d["name"]}
+                        for d in phys[:32]],
+            "second": {"ready": bool(sc.get("sink")), "enabled": bool(sc.get("enabled")),
+                       "volume": int(sc.get("volume", 100) or 0),
+                       "name": str(sc.get("desc") or sc.get("sink") or "")}}
+
+
+def _eq_on(mode, eq, eq_pro) -> bool:
+    """¿Tiene el micro un ecualizador que suene? (sin importar filters: Qt no)."""
+    gains = eq_pro if mode == "pro" else eq
+    try: return any(abs(float(g)) >= 0.05 for g in gains or [])
+    except (TypeError, ValueError): return False
 
 
 def encode_state(snapshot: Optional[dict]) -> bytes:

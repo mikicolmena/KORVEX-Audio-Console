@@ -231,12 +231,26 @@ siendo «mostrar la ventana», así que las versiones anteriores de
   hay nadie suscrito solo guarda la referencia; si lo hay, resume el estado
   (`ipc.deck_state`: canales, micro, ducking, limitador, salida; sin
   vúmetros) y lo manda **solo si cambió**, como mucho 4 veces por segundo.
-- Límites: 32 conexiones, líneas de 4 KB y 1 MB pendiente de escribir por
-  cliente (el que no lee se cierra).
+- Límites: 32 conexiones, líneas de 4 KB, 1 MB pendiente de escribir por
+  cliente (el que no lee se cierra) y 100 órdenes/s por conexión (ráfagas
+  de 200; lo que sobra se descarta).
+- `MainWindow.handle_action` junta las órdenes de volumen que llegan
+  seguidas (`actions.VolumeBatch`, cada 30 ms): el motor recibe una por
+  canal aunque lleguen cientos (teclas que se repiten, macros, ruedas).
+- Protocolo 2 (1.11.3): `mic:set`, `second:*` y `output:<salida>`, y en el
+  estado `outputs`, `output_id`, `second` y el ecualizador del micro. El
+  plugin mira `v` del estado y con un KORVEX antiguo usa lo que había.
 
 `opendeck/com.korvex.audioconsole.sdPlugin/` es el plugin de OpenDeck, en
 Python sin dependencias: habla WebSocket con OpenDeck y se suscribe a
-KORVEX. Junta los giros de una rueda (una orden cada 40 ms como mucho),
-pinta al momento lo que se toca y solo repinta una tecla o rueda si cambia
-lo que muestra. `opendeck/make_icons.py` genera sus iconos. La versión de su
+KORVEX. Lo que se toca se guarda encima del estado de KORVEX (`local`) y
+se pinta al momento; se deja de mantener cuando KORVEX dice lo mismo (o a
+los 2 s), así que un estado atrasado no lo hace saltar hacia atrás. Los
+giros se juntan por canal (una orden cada 40 ms como mucho, con el volumen
+exacto: `set:Canal:62`). Solo repinta una tecla o rueda si cambia lo que
+muestra, y como mucho ~30 veces/s. Las teclas llevan una barra de volumen
+dibujada por el propio plugin (PNG sin dependencias, guardado por si se
+repite). Al arrancar, KORVEX actualiza el plugin si ya estaba instalado
+(`opendeck.auto_update`). `build_deb.sh` también genera
+`com.korvex.audioconsole.sdPlugin.zip` para la release (tienda de OpenDeck). `opendeck/make_icons.py` genera sus iconos. La versión de su
 `manifest.json` debe ser la de `korvex/meta.py` (lo comprueba una prueba).

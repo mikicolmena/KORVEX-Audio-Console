@@ -3,6 +3,44 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.3] — 2026-12-26 · Stream Deck a fondo y a prueba de locuras
+
+#### Novedades
+
+- **🎛️ Plugin de Stream Deck con todo lo útil de KORVEX:**
+  - **Doble salida** (acción nueva): el volumen de la segunda salida en una rueda o una tecla, y al pulsar se enciende o se apaga.
+  - **Al pulsar, lo que tú elijas**: en Canal, Micrófono y Doble salida puedes elegir mute, subir o bajar un paso, o **poner un volumen fijo** (por ejemplo, Discord al 30 % con una tecla).
+  - **Teclas con barra de volumen**: en una Stream Deck sin ruedas, cada tecla de canal muestra su nivel con una barra (gris si está silenciado).
+  - **Orden** suma: pasar a **una salida concreta** (auriculares, altavoces…), doble salida sí/no y ecualizador del micro.
+  - La pantalla de las ruedas usa iconos propios y una barra gris con «Mute» en rojo cuando el canal está silenciado.
+  - Si usas OpenDeck en Flatpak sin permiso, el panel de la acción te dice el comando para dárselo.
+- **Órdenes nuevas** para `--action` y macros: `mic:set:80`, `output:Auriculares` (una salida por su nombre), `second:toggle`, `second:up`, `second:down` y `second:set:80`.
+- **El plugin se actualiza solo**: si lo tienes instalado en OpenDeck, al abrir una versión nueva de KORVEX se pone el plugin nuevo (reinicia OpenDeck para cargarlo).
+- Cada versión trae también **`com.korvex.audioconsole.sdPlugin.zip`**, para instalarlo desde OpenDeck (*Instalar desde archivo*) y, más adelante, desde su tienda de plugins.
+
+#### A prueba de locuras
+
+- **Girar muy rápido ya no hace saltar el número**: lo que tocas se mantiene en la Stream Deck hasta que KORVEX lo confirma, sin volver atrás con estados que llegan con retraso.
+- **Volumen exacto**: la rueda manda el volumen que se ve (no «sube 2») y junta los giros en una orden cada 40 ms por canal, aunque haya dos ruedas del mismo canal o muevas dos a la vez. Al terminar, la pantalla y el sonido siempre coinciden.
+- **La pantalla de la rueda se repinta como mucho ~30 veces por segundo**, para no saturar OpenDeck ni el USB de la Stream Deck.
+- **Ráfagas de órdenes**: las órdenes de volumen que llegan seguidas (teclas que se repiten, macros, dos ruedas) se juntan en una sola por canal antes de llegar al motor de audio.
+- **Clientes desbocados**: cada conexión puede mandar 100 órdenes por segundo (ráfagas de 200); lo que sobra se descarta y la app sigue respondiendo. `--action` reintenta si la cola del socket está llena en vez de ir por el camino lento.
+- El plugin aguanta basura de KORVEX u OpenDeck (líneas enormes, JSON roto, ajustes raros) y vuelve a conectar solo.
+
+#### Mejoras
+
+- **Menos CPU con la ventana oculta**: con KORVEX en la bandeja o minimizado, las páginas ya no se recalculan cada 250 ms; al abrir la ventana se ponen al día al momento.
+- **Mover una app de canal ya no puede parar el audio 3 s**: se hace por la conexión que ya está abierta con PipeWire (0,1 ms) y `pactl` queda solo de respaldo, con 1 s como mucho.
+- El analizador del ecualizador no repinta si no cambia nada (en silencio).
+- **Los errores inesperados quedan en el registro** (`korvex.log`) con su traza, una vez cada uno, en lugar de perderse por la terminal.
+
+#### Cómo se comprobó
+
+- Pruebas de estrés nuevas: tres ruedas (dos del mismo canal) girando a lo loco con pulsaciones en medio (600 giros → ~74 órdenes, sin saltos atrás y con el volumen final exacto), 20 000 órdenes de golpe desde dos clientes, dos macros lanzando 300 `--action` cada una a la vez, 5 000 órdenes en la ventana, 2 000 en el motor, y KORVEX u OpenDeck mandando basura.
+- Contra la app real: 1 600 órdenes de dos «macros» a la vez en 0,15 s sin fallos (memoria y descriptores iguales), y el plugin nuevo moviendo un canal de verdad: la pantalla y PipeWire acaban en el mismo volumen.
+- Mover un flujo de audio de verdad entre dos canales con la conexión de PipeWire.
+- 586 pruebas superadas.
+
 ## [1.11.2] — 2026-12-26 · Stream Deck (OpenDeck)
 
 #### Novedades

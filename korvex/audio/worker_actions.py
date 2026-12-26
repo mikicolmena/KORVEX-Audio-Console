@@ -44,14 +44,25 @@ class ActionsMixin:
     # ---------------- Sin canal ----------------
     @pyqtSlot(str)
     def global_action(self, cmd: str):
-        """mic:up, mic:down, mic:noise, mic:comp, mic:eq, mic:monitor, limiter,
-        duck, output:next (ver korvex.actions)."""
+        """mic:up, mic:down, mic:set:N, mic:noise, mic:comp, mic:eq, mic:monitor,
+        limiter, duck, output:next, output:<salida>, second:toggle, second:up,
+        second:down, second:set:N (ver korvex.actions)."""
         try:
-            # "mic:up:2": con su propio paso (ruedas de una Stream Deck)
-            base, _sep, num = cmd.rpartition(":") if cmd.count(":") == 2 else (cmd, "", "")
-            if base in ("mic:up", "mic:down"):
-                step = int(num) if num.isdigit() and 1 <= int(num) <= 100 else STEP
-                self._mic_step(step if base == "mic:up" else -step)
+            # "mic:up:2" / "mic:set:80": con su paso o su volumen
+            parts = cmd.split(":")
+            base = ":".join(parts[:2])
+            num = parts[2] if len(parts) == 3 and parts[2].isdigit() else None
+            if base in ("mic:up", "mic:down", "second:up", "second:down"):
+                step = int(num) if num is not None and 1 <= int(num) <= 100 else STEP
+                delta = step if base.endswith(":up") else -step
+                if base.startswith("mic"): self._mic_step(delta)
+                else: self._second_step(delta)
+            elif base in ("mic:set", "second:set"):
+                if num is None: log("ACTION", f"falta el volumen: {cmd!r}"); return
+                vol = max(0, min(100, int(num)))
+                if base == "mic:set": self._mic_step(0, absolute=vol)
+                else: self._second_step(0, absolute=vol)
+            elif cmd == "second:toggle": self._second_toggle()
             elif cmd.startswith("mic:"): self._mic_toggle(cmd[4:])
             elif cmd == "limiter":
                 on = not bool(self.config.get("limiter"))
@@ -61,18 +72,20 @@ class ActionsMixin:
                 self._say(tr("Limitador {state}", state=self._on_off(on)), "audio-volume-high")
             elif cmd == "duck": self._duck_toggle()
             elif cmd == "output:next": self._next_output()
+            elif cmd.startswith("output:") and len(cmd) > 7: self._pick_output(cmd[7:])
             else: log("ACTION", f"acción desconocida: {cmd!r}")
         except Exception as e:
             log("ERROR", f"global_action {cmd}: {e}")
 
-    def _mic_step(self, delta: int):
-        """Sube/baja KORVEX Mic o, si no se usa, el micro por defecto del sistema."""
+    def _mic_step(self, delta: int, absolute=None):
+        """Sube/baja KORVEX Mic o, si no se usa, el micro por defecto del
+        sistema (absolute: poner ese volumen)."""
         if not self._try_lock(timeout=2.0): return
         try:
             cfg = self._mic_cfg()
             mic = next((so for so in self.pulse.source_list() if so.name == self.MIC_SOURCE), None)
             if cfg["enabled"] and mic is not None:
-                vol = max(0, min(100, cfg["volume"] + delta))
+                vol = max(0, min(100, cfg["volume"] + delta if absolute is None else absolute))
                 self.config.setdefault("mic", {})["volume"] = vol
                 self._save_config()
                 self._apply_mic_state(mic)
@@ -82,7 +95,7 @@ class ActionsMixin:
                 if src is None:
                     log("ACTION", "no hay micrófono"); return
                 cur = int(round(src.volume.value_flat * 100)) if src.volume else 100
-                vol = max(0, min(100, cur + delta))
+                vol = max(0, min(100, cur + delta if absolute is None else absolute))
                 n = len(src.volume.values) if src.volume and src.volume.values else 1
                 self.pulse.source_volume_set(src.index, pulsectl.PulseVolumeInfo([vol / 100.0] * n))
         finally: self._unlock()
@@ -151,3 +164,38 @@ class ActionsMixin:
             if dev["name"] != self._active_output: self._update_output_routing()
         finally: self._unlock()
         self._say(tr("Salida: {name}", name=dev["description"]), "audio-speakers")
+
+    def _pick_output(self, wanted: str):
+        """output:<salida>: la salida principal a ese dispositivo (por su
+        sink o por su nombre visible, sin distinguir mayúsculas)."""
+        if not self._try_lock(timeout=2.0): return
+        try:
+            phys = self._get_physical_sinks_raw()
+            w = wanted.strip().lower()
+            dev = next((d for d in phys if d["name"] == wanted.strip()), None) or \
+                next((d for d in phys if (d["description"] or "").lower() == w), None)
+            if dev is None:
+                self._say(tr("Esa salida no está conectada: {name}", name=wanted), "dialog-warning")
+                return
+            self.config["output_sink"] = dev["name"]
+            self.config["output_sink_desc"] = dev["description"]
+            self._save_config()
+            if dev["name"] != self._active_output: self._update_output_routing()
+        finally: self._unlock()
+        self._say(tr("Salida: {name}", name=dev["description"]), "audio-speakers")
+
+    # ---------------- Doble salida ----------------
+    def _second_toggle(self):
+        sc = self._second_cfg()
+        if not sc["sink"]:
+            self._say(tr("La doble salida no está configurada (Salida Maestra)"),
+                      "dialog-information"); return
+        on = not sc["enabled"]
+        self.set_second_output(on, sc["sink"])
+        self._say(tr("Doble salida {state}", state=self._on_off(on)), "audio-speakers")
+
+    def _second_step(self, delta: int, absolute=None):
+        sc = self._second_cfg()
+        vol = max(0, min(100, sc["volume"] + delta if absolute is None else absolute))
+        self.set_second_volume(vol)
+        self._say(tr("Doble salida"), "audio-speakers", vol)

@@ -1,34 +1,57 @@
 {
   "Name": "KORVEX Audio Console",
-  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal con las ruedas o las teclas, micrófono y órdenes rápidas.",
+  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal, del micrófono y de la doble salida con las ruedas o las teclas, y órdenes rápidas (mutear todo, ducking, limitador, salidas, ecualizador, modo noche…).",
   "Author": "mikicolmena",
-  "Version": "1.11.2",
+  "Version": "1.11.3",
   "SDKVersion": 2,
   "URL": "https://github.com/mikicolmena/KORVEX-Audio-Console",
   "Icon": "icons/plugin",
   "Category": "KORVEX",
   "CategoryIcon": "icons/category",
   "CodePathLin": "plugin.py",
-  "OS": [{ "Platform": "linux" }],
-  "Software": { "MinimumVersion": "6.0" },
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "6.0"
+  },
   "Actions": [
     {
       "UUID": "com.korvex.audioconsole.channel",
       "Name": "Canal",
       "Tooltip": "Volumen y mute de un canal de KORVEX",
       "Icon": "icons/channel",
-      "Controllers": ["Encoder", "Keypad"],
+      "Controllers": [
+        "Encoder",
+        "Keypad"
+      ],
       "PropertyInspectorPath": "pi/index.html",
       "SupportedInMultiActions": false,
       "DisableAutomaticStates": true,
       "States": [
-        { "Image": "icons/channel_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 },
-        { "Image": "icons/channel_muted_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 }
+        {
+          "Image": "icons/channel_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        },
+        {
+          "Image": "icons/channel_muted_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
       ],
       "Encoder": {
         "layout": "$B1",
         "Icon": "icons/channel",
-        "TriggerDescription": { "Rotate": "Volumen", "Push": "Mute", "Touch": "Mute" }
+        "TriggerDescription": {
+          "Rotate": "Volumen",
+          "Push": "Mute (o lo que elijas)",
+          "Touch": "Mute (o lo que elijas)"
+        }
       }
     },
     {
@@ -36,32 +59,97 @@
       "Name": "Micrófono",
       "Tooltip": "Volumen y mute del micrófono (KORVEX Mic o el del sistema)",
       "Icon": "icons/mic",
-      "Controllers": ["Encoder", "Keypad"],
+      "Controllers": [
+        "Encoder",
+        "Keypad"
+      ],
       "PropertyInspectorPath": "pi/index.html",
       "SupportedInMultiActions": false,
       "DisableAutomaticStates": true,
       "States": [
-        { "Image": "icons/mic_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 },
-        { "Image": "icons/mic_muted_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 }
+        {
+          "Image": "icons/mic_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        },
+        {
+          "Image": "icons/mic_muted_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
       ],
       "Encoder": {
         "layout": "$B1",
         "Icon": "icons/mic",
-        "TriggerDescription": { "Rotate": "Volumen", "Push": "Mute", "Touch": "Mute" }
+        "TriggerDescription": {
+          "Rotate": "Volumen",
+          "Push": "Mute (o lo que elijas)",
+          "Touch": "Mute (o lo que elijas)"
+        }
+      }
+    },
+    {
+      "UUID": "com.korvex.audioconsole.second",
+      "Name": "Doble salida",
+      "Tooltip": "Volumen de la doble salida y encenderla o apagarla",
+      "Icon": "icons/second",
+      "Controllers": [
+        "Encoder",
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "icons/second_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        },
+        {
+          "Image": "icons/second_muted_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "Icon": "icons/second",
+        "TriggerDescription": {
+          "Rotate": "Volumen",
+          "Push": "Encender / apagar",
+          "Touch": "Encender / apagar"
+        }
       }
     },
     {
       "UUID": "com.korvex.audioconsole.command",
       "Name": "Orden",
-      "Tooltip": "Mutear todo, ducking, limitador, siguiente salida, ecualizador, modo noche…",
+      "Tooltip": "Mutear todo, micrófono, ducking, limitador, salidas, doble salida, ecualizador, modo noche…",
       "Icon": "icons/command",
-      "Controllers": ["Keypad"],
+      "Controllers": [
+        "Keypad"
+      ],
       "PropertyInspectorPath": "pi/index.html",
       "SupportedInMultiActions": true,
       "DisableAutomaticStates": true,
       "States": [
-        { "Image": "icons/command_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 },
-        { "Image": "icons/command_on_key", "ShowTitle": true, "TitleAlignment": "bottom", "FontSize": 11 }
+        {
+          "Image": "icons/command_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        },
+        {
+          "Image": "icons/command_on_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
       ]
     }
   ]

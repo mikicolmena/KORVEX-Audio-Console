@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from korvex.actions import parse_action
+from korvex.actions import VolumeBatch, global_spec, parse_action
 from korvex.i18n import tr
 
 from korvex.audio.worker import AudioWorker
@@ -125,12 +125,18 @@ class MainWindow(QMainWindow):
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.sidebar.currentRowChanged.connect(lambda _r: self._sync_meters())
 
-        self.worker.state_updated.connect(self.channels_page.on_state_updated)
-        self.worker.state_updated.connect(self.apps_page.on_state_updated)
-        self.worker.state_updated.connect(self.output_page.on_state_updated)
-        self.worker.state_updated.connect(self.mic_page.on_state_updated)
-        self.worker.state_updated.connect(self.eq_page.on_state_updated)
-        self.worker.state_updated.connect(self.settings_page.on_state_updated)
+        # Las páginas solo se repintan con la ventana a la vista: oculta en la
+        # bandeja o minimizada no gasta CPU en tablas que nadie ve. Al volver
+        # a mostrarla reciben el último estado al momento.
+        self._page_handlers = (self.channels_page.on_state_updated,
+                               self.apps_page.on_state_updated,
+                               self.output_page.on_state_updated,
+                               self.mic_page.on_state_updated,
+                               self.eq_page.on_state_updated,
+                               self.settings_page.on_state_updated)
+        self._latest_state = None
+        self._pages_stale = False
+        self.worker.state_updated.connect(self._on_state_for_pages)
         self.worker.peaks_updated.connect(self.mic_page.on_peaks_updated)
         self.worker.state_updated.connect(self._sync_shortcuts)
         self.channel_action_requested.connect(self.worker.channel_action)
@@ -157,6 +163,12 @@ class MainWindow(QMainWindow):
         self.output_page.delay_requested.connect(self.worker.set_output_delay)
         self.output_page.route_requested.connect(self.worker.set_channel_route)
         self.output_page.limiter_requested.connect(self.worker.set_limiter)
+        # Órdenes de volumen seguidas (ruedas, teclas que se repiten): se
+        # juntan y el motor recibe una por canal cada VOLUME_BATCH_MS
+        self._volume_batch = VolumeBatch()
+        self._batch_timer = QTimer(self); self._batch_timer.setSingleShot(True)
+        self._batch_timer.setInterval(self.VOLUME_BATCH_MS)
+        self._batch_timer.timeout.connect(self._flush_volume_batch)
         self.thread.started.connect(self.worker.start)
         self.thread.start()
         self._update_tray()
@@ -164,10 +176,21 @@ class MainWindow(QMainWindow):
         # con la app siempre en la bandeja una versión nueva no se veía hasta
         # el día siguiente)
         QTimer.singleShot(8000, self._auto_check_updates)
+        QTimer.singleShot(3000, self._update_opendeck_plugin)
         self._update_timer = QTimer(self)
         self._update_timer.setInterval(6 * 3600 * 1000)
         self._update_timer.timeout.connect(self._auto_check_updates)
         self._update_timer.start()
+
+    def _update_opendeck_plugin(self):
+        """Plugin de Stream Deck instalado de una versión anterior: se pone el
+        de esta (OpenDeck lo carga la próxima vez que se abra)."""
+        from korvex import opendeck
+        try:
+            for d in opendeck.auto_update():
+                log("STREAMDECK", f"plugin de OpenDeck actualizado en {d} (reinicia OpenDeck)")
+        except OSError as e:
+            log("STREAMDECK", f"no se pudo actualizar el plugin de OpenDeck: {e}")
 
     # ---------------- Acciones (atajos globales, --action y bandeja) ----------------
     @pyqtSlot(str)
@@ -176,6 +199,15 @@ class MainWindow(QMainWindow):
         act = parse_action(spec)
         if act is None:
             log("ACTION", f"acción no válida: {spec!r}"); return
+        # Volumen: se junta con los que lleguen enseguida
+        if act.kind in ("up", "down", "set"):
+            self._batch(("ch", act.channel), act.kind, act.value); return
+        if act.kind == "global":
+            base, _sep, op = act.channel.partition(":")
+            if base in ("mic", "second") and op in ("up", "down", "set"):
+                self._batch((base,), op, act.value); return
+        # Cualquier otra orden va después de los volúmenes pendientes (orden real)
+        self._flush_volume_batch()
         if act.kind == "show":
             if self.isVisible() and not self.isMinimized() and self.isActiveWindow():
                 if self.tray_active(): self.hide()
@@ -185,12 +217,26 @@ class MainWindow(QMainWindow):
         elif act.kind == "mic_mute":
             self.mic_mute_requested.emit()
         elif act.kind == "global":
-            # mic:up / mic:down con su paso viajan como "mic:up:2"
-            self.global_action_requested.emit(
-                f"{act.channel}:{act.value}" if act.value else act.channel)
+            self.global_action_requested.emit(global_spec(act))
+        elif act.kind == "output":
+            self.global_action_requested.emit(f"output:{act.channel}")
         else:
             self.channel_action_requested.emit(act.kind, act.channel,
                                                -1 if act.value is None else act.value)
+
+    VOLUME_BATCH_MS = 30
+
+    def _batch(self, target, op: str, value):
+        self._volume_batch.add(target, op, value)
+        if not self._batch_timer.isActive(): self._batch_timer.start()
+
+    def _flush_volume_batch(self):
+        self._batch_timer.stop()
+        for target, op, value in self._volume_batch.take():
+            if target[0] == "ch":
+                self.channel_action_requested.emit(op, target[1], value)
+            else:                                   # ("mic",) / ("second",)
+                self.global_action_requested.emit(f"{target[0]}:{op}:{value}")
 
     def _on_action_feedback(self, info: dict):
         """Aviso en pantalla tras un atajo (solo si está activado en Ajustes)."""
@@ -313,14 +359,35 @@ class MainWindow(QMainWindow):
         self.sidebar.setCurrentRow(self.stack.indexOf(self.eq_page))
 
     def showEvent(self, event):
-        super().showEvent(event); self._sync_meters()
+        super().showEvent(event); self._sync_meters(); self._refresh_pages()
 
     def hideEvent(self, event):
         super().hideEvent(event); self._sync_meters()
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == event.Type.WindowStateChange: self._sync_meters()
+        if event.type() == event.Type.WindowStateChange:
+            self._sync_meters(); self._refresh_pages()
+
+    def _pages_visible(self) -> bool:
+        return self.isVisible() and not self.isMinimized()
+
+    @pyqtSlot(object)
+    def _on_state_for_pages(self, state):
+        self._latest_state = state
+        if self._pages_visible(): self._dispatch_to_pages(state)
+        else: self._pages_stale = True
+
+    def _refresh_pages(self):
+        if self._pages_stale and self._latest_state is not None and self._pages_visible():
+            self._dispatch_to_pages(self._latest_state)
+
+    def _dispatch_to_pages(self, state):
+        self._pages_stale = False
+        for handler in self._page_handlers:
+            try: handler(state)
+            except Exception as e:          # una página con un fallo no deja sin pintar las demás
+                log("ERROR", f"{getattr(handler, '__qualname__', handler)}: {e}")
 
     def tray_active(self) -> bool:
         return self.tray.visible()

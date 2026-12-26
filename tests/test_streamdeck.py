@@ -72,15 +72,36 @@ def test_mic_step(worker):
     assert got == [3, -7, 5, -5]
 
 
-def test_window_passes_mic_step(qapp):
-    from korvex.ui.main_window import MainWindow
-    sent = []
+class FakeWindow:
+    """Lo justo de MainWindow para probar handle_action y el lote de volumen."""
+    from korvex.ui.main_window import MainWindow as _MW
+    VOLUME_BATCH_MS = 30
+    handle_action, _batch, _flush_volume_batch = _MW.handle_action, _MW._batch, _MW._flush_volume_batch
 
-    class Fake:
-        global_action_requested = type("S", (), {"emit": staticmethod(sent.append)})()
-    MainWindow.handle_action(Fake(), "mic:up:4")
-    MainWindow.handle_action(Fake(), "mic:down")
-    assert sent == ["mic:up:4", "mic:down"]
+    def __init__(self):
+        from PyQt6.QtCore import QTimer
+        from korvex.actions import VolumeBatch
+        self.sent = []
+        sig = lambda tag: type("S", (), {"emit": staticmethod(
+            lambda *a: self.sent.append((tag,) + a))})()
+        self.global_action_requested = sig("g")
+        self.channel_action_requested = sig("ch")
+        self.mic_mute_requested = sig("micmute")
+        self._volume_batch = VolumeBatch()
+        self._batch_timer = QTimer(); self._batch_timer.setSingleShot(True)
+        self._batch_timer.setInterval(self.VOLUME_BATCH_MS)
+        self._batch_timer.timeout.connect(self._flush_volume_batch)
+
+
+def test_window_passes_mic_step(qapp):
+    w = FakeWindow()
+    w.handle_action("mic:up:4"); w.handle_action("mic:down")
+    w._flush_volume_batch()
+    assert w.sent == [("g", "mic:down:1")]          # +4 -5 = -1, en una sola orden
+    w.handle_action("mic:up:4"); w._flush_volume_batch()
+    assert w.sent[-1] == ("g", "mic:up:4")
+    w.handle_action("duck")                          # lo que no es volumen: tal cual
+    assert w.sent[-1] == ("g", "duck")
 
 
 # =============================================================================
@@ -281,7 +302,8 @@ def test_plugin_render_and_commands():
     snap = ipc.deck_state(sample_state(), "x")
     chan = {"channel": "korvex_ch_gaming"}
     r = p.render(p.ACTION_CHANNEL, chan, snap, "es")
-    assert r == {"title": "Gaming", "value": "50 %", "indicator": 50, "state": 0}
+    assert r == {"title": "Gaming", "value": "50 %", "indicator": 50, "state": 0,
+                 "level": 50, "muted": False}
     snap["channels"][1]["mute"] = True
     assert p.render(p.ACTION_CHANNEL, chan, snap, "en")["value"] == "Muted"
     assert p.render(p.ACTION_CHANNEL, {}, snap, "es")["value"] == "Elige canal"
@@ -293,17 +315,60 @@ def test_plugin_render_and_commands():
     assert p.render(p.ACTION_COMMAND, {"command": "limiter"}, snap, "es")["state"] == 0
     assert p.render(p.ACTION_COMMAND, {"command": "night", "channel": "korvex_ch_gaming"},
                     snap, "es")["state"] == 1
+    out = p.render(p.ACTION_COMMAND, {"command": "output", "output": "alsa_out"}, snap, "es")
+    assert out["title"] == "Scarlett 2i2" and out["state"] == 1
+    # Doble salida sin configurar / apagada / encendida
+    assert p.render(p.ACTION_SECOND, {}, snap, "es")["value"] == "Sin configurar"
+    snap["second"] = {"ready": True, "enabled": False, "volume": 40, "name": "Altavoces"}
+    sec = p.render(p.ACTION_SECOND, {}, snap, "es")
+    assert sec["value"] == "Apagada" and sec["state"] == 1 and sec["level"] == 40
+    # La rueda: «Silenciado» no cabe -> «Mute»; «KORVEX cerrado» va al título
+    fb = p.Plugin.feedback(p.ACTION_CHANNEL, p.render(p.ACTION_CHANNEL, chan, snap, "es"))
+    assert fb["value"]["value"] == "Mute" and fb["icon"] == "icons/dial_channel_muted.png"
+    assert (PLUGIN_DIR / fb["icon"]).is_file()
+    fb = p.Plugin.feedback(p.ACTION_CHANNEL, p.render(p.ACTION_CHANNEL, chan, None, "es"))
+    assert fb["title"] == "KORVEX cerrado" and fb["value"]["value"] == ""
     # Órdenes
-    assert p.command_for(p.ACTION_CHANNEL, chan, "rotate", 6) == "up:korvex_ch_gaming:6"
-    assert p.command_for(p.ACTION_CHANNEL, chan, "rotate", -4) == "down:korvex_ch_gaming:4"
-    assert p.command_for(p.ACTION_CHANNEL, chan, "press") == "mute:korvex_ch_gaming"
-    assert p.command_for(p.ACTION_CHANNEL, {}, "press") == ""
-    assert p.command_for(p.ACTION_MIC, {}, "rotate", 2) == "mic:up:2"
-    assert p.command_for(p.ACTION_COMMAND, {"command": "eq", "channel": "x"}, "press") == "eq:x"
-    assert p.command_for(p.ACTION_COMMAND, {"command": "rm -rf"}, "press") == ""
+    ch = ("ch", "korvex_ch_gaming")
+    assert p.volume_command(ch, "set", 62) == "set:korvex_ch_gaming:62"
+    assert p.volume_command(ch, "up", 6) == "up:korvex_ch_gaming:6"
+    assert p.volume_command(ch, "mute") == "mute:korvex_ch_gaming"
+    assert p.volume_command(("mic",), "set", 80) == "mic:set:80"
+    assert p.volume_command(("mic",), "set", 80, proto=1) == ""        # KORVEX antiguo
+    assert p.volume_command(("second",), "toggle") == "second:toggle"
+    assert p.volume_command(None, "mute") == ""
+    assert p.command_for({"command": "eq", "channel": "x"}) == "eq:x"
+    assert p.command_for({"command": "eq"}) == ""
+    assert p.command_for({"command": "output", "output": "alsa_out"}) == "output:alsa_out"
+    assert p.command_for({"command": "rm -rf"}) == ""
+    assert p.press_of(p.ACTION_SECOND, {"press": "mute"}) == "toggle"
+    assert p.press_of(p.ACTION_CHANNEL, {"press": "set"}) == "set"
     # Todo lo que manda el plugin lo entiende KORVEX
-    for cmd in ("up:korvex_ch_gaming:6", "mic:down:2", "mute:*", "output:next", "eq:x"):
+    for cmd in ("set:korvex_ch_gaming:62", "up:korvex_ch_gaming:6", "mic:down:2", "mic:set:0",
+                "mute:*", "output:next", "output:alsa_out", "eq:x", "second:toggle",
+                "second:set:40", "mic:eq"):
         assert parse_action(cmd) is not None, cmd
+    for cmd in p.COMMANDS:
+        if cmd not in ("eq", "night", "output"): assert parse_action(cmd) is not None, cmd
+
+
+def test_plugin_key_images():
+    """La barra de volumen de las teclas: PNG válido, y no se recalcula si se repite."""
+    p = load_plugin()
+    ki = p.KeyImages(str(PLUGIN_DIR / "icons"))
+    url = ki.get("channel_key", 62, False)
+    assert url.startswith("data:image/png;base64,")
+    w, h, px = p.png_decode(base64.b64decode(url.split(",", 1)[1]))
+    assert (w, h) == (144, 144) and len(px) == 144 * 144 * 4
+    # Arriba de la barra: el fondo; abajo: el color del volumen
+    x = int(144 * 0.83)
+    assert px[(int(144 * 0.17) * 144 + x) * 4:][:4] == p.BAR_TRACK
+    assert px[(int(144 * 0.58) * 144 + x) * 4:][:4] == p.BAR_FILL
+    assert ki.get("channel_key", 62, False) is url
+    assert ki.get("no_existe", 5, False) is None                     # sin icono: sin imagen
+    for name in ("channel_key", "channel_muted_key", "mic_key", "mic_muted_key",
+                 "second_key", "second_muted_key"):
+        assert ki.get(name, 50, False), name
 
 
 def test_plugin_websocket_frames():
@@ -402,15 +467,15 @@ def test_plugin_end_to_end(tmp_path):
 
     sent = asyncio.run(scenario())
     assert sent[0] == {"event": "registerPlugin", "uuid": "uuid-1"}
-    # Los tres giros (2 ticks x paso 2) se juntan en una sola orden
-    assert "up:korvex_ch_gaming:12" in to_korvex
-    assert [c for c in to_korvex if c.startswith(("up:", "down:"))] == ["up:korvex_ch_gaming:12"]
+    # Los tres giros (2 ticks x paso 2) se juntan en una sola orden, con el
+    # volumen exacto que se ve
+    assert [c for c in to_korvex if not c.startswith("mute:")] == ["set:korvex_ch_gaming:62"]
     # El mute llega DESPUÉS del giro que se hizo antes (mismo orden que en la mano)
-    assert to_korvex.index("mute:korvex_ch_gaming") > to_korvex.index("up:korvex_ch_gaming:12")
+    assert to_korvex.index("mute:korvex_ch_gaming") > to_korvex.index("set:korvex_ch_gaming:62")
     feedback = [m["payload"] for m in sent if m["event"] == "setFeedback"]
-    assert feedback[0]["value"] == "50 %"
-    assert any(f["value"] == "62 %" for f in feedback)                  # al momento
-    assert feedback[-1]["value"] == "Silenciado"                       # mute al momento
+    assert feedback[0]["value"]["value"] == "50 %"
+    assert any(f["value"]["value"] == "62 %" for f in feedback)        # al momento
+    assert feedback[-1]["value"]["value"] == "Mute"                    # mute al momento
     states = [m["payload"]["state"] for m in sent if m["event"] == "setState"]
     assert states[-1] == 1
 

@@ -14,7 +14,7 @@ from korvex.backup import apply_backup
 from korvex.control_server import ControlServer
 from korvex.i18n import language, resolve, set_language, tr
 from korvex.ipc import arg_value, socket_path
-from korvex.log import log, setup_file_log
+from korvex.log import install_excepthook, log, setup_file_log
 from korvex.meta import APP_NAME, APP_VERSION
 from korvex.prefs import load_ui_prefs
 from korvex.ui.branding import app_icon
@@ -87,6 +87,7 @@ def _wait_for_audio_server(timeout: float = 20.0) -> Optional[Exception]:
                 time.sleep(0.05)
 
 def main():
+    install_excepthook()
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)

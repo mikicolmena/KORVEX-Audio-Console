@@ -77,6 +77,17 @@ def install_plugin() -> List[str]:
     return done
 
 
+def auto_update() -> List[str]:
+    """Al arrancar KORVEX: si el plugin ya está instalado en OpenDeck pero es
+    de otra versión (se actualizó la app), se pone el nuevo. Si no está
+    instalado no se toca nada (eso lo decide el usuario en Ajustes)."""
+    from korvex.meta import APP_VERSION
+    v = installed_version()
+    if not v or v == APP_VERSION or plugin_source_dir() is None: return []
+    if _version(plugin_source_dir()) != APP_VERSION: return []
+    return install_plugin()
+
+
 def cli_install() -> int:
     try:
         for d in install_plugin(): print(f"Plugin de OpenDeck instalado en {d}")

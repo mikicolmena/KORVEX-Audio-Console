@@ -246,8 +246,26 @@ dpkg-deb --build --root-owner-group "${ROOT}"
 
 mv "${BUILD_DIR}/${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}.deb" .
 
+# Plugin de OpenDeck suelto (.zip), para la release: OpenDeck lo instala
+# desde su tienda de plugins (y «Instalar desde archivo»). Dentro va la
+# carpeta com.korvex.audioconsole.sdPlugin/, con plugin.py ejecutable.
+PLUGIN_ZIP="com.korvex.audioconsole.sdPlugin.zip"
+python3 - "${ROOT}/usr/lib/${PKG_NAME}/opendeck" "${PLUGIN_ZIP}" <<'PYZIP'
+import os, sys, zipfile
+base, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(base):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            info = zipfile.ZipInfo(os.path.relpath(path, base), (2026, 1, 1, 0, 0, 0))
+            info.external_attr = (os.stat(path).st_mode & 0o777 | 0o100000) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(path, "rb") as f: z.writestr(info, f.read())
+PYZIP
+
 echo ""
-echo "✅ Listo: ${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}.deb"
+echo "✅ Listo: ${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}.deb (+ ${PLUGIN_ZIP} para OpenDeck)"
 ls -lh "${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}.deb"
 echo ""
 echo "Para instalar:"

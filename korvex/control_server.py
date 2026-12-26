@@ -19,6 +19,9 @@ class ControlServer(QObject):
     MAX_CLIENTS = 32                  # una Stream Deck usa 1; más es un error
     MAX_PENDING_WRITE = 1 << 20       # un cliente que no lee: se le cierra
     MIN_PUSH_INTERVAL = 0.25          # como mucho 4 estados por segundo
+    # Órdenes por conexión: 100/s seguidas (ráfagas de hasta 200). Una
+    # Stream Deck manda ~25/s por rueda; un cliente desbocado no atasca nada
+    ACTION_RATE, ACTION_BURST = 100.0, 200.0
 
     def __init__(self, path: str, on_action: Callable[[str], None],
                  on_show: Callable[[], None], parent=None):
@@ -57,7 +60,8 @@ class ControlServer(QObject):
             if len(self._clients) >= self.MAX_CLIENTS:
                 log_once("IPC", "demasiadas conexiones a la vez; se rechaza una")
                 c.abort(); c.deleteLater(); continue
-            self._clients[c] = {"buf": bytearray(), "lines": 0, "sub": False, "done": False}
+            self._clients[c] = {"buf": bytearray(), "lines": 0, "sub": False, "done": False,
+                                "tokens": self.ACTION_BURST, "t": time.monotonic()}
             c.readyRead.connect(lambda c=c: self._on_read(c))
             c.disconnected.connect(lambda c=c: self._on_disconnected(c))
             if c.state() != QLocalSocket.LocalSocketState.ConnectedState:
@@ -104,7 +108,8 @@ class ControlServer(QObject):
         if not line: return
         cmd, _sep, arg = line.partition(" ")
         if cmd == "action":
-            self._on_action(arg.strip())
+            if self._allow(st): self._on_action(arg.strip())
+            else: log_once("IPC", "demasiadas órdenes seguidas: se descartan las que sobran")
         elif cmd == "state":
             self._send(c, self._current())
         elif cmd == "subscribe":
@@ -116,6 +121,14 @@ class ControlServer(QObject):
             self._send(c, b"pong\n")
         else:
             log_once("IPC", f"orden desconocida: {cmd[:40]!r}")
+
+    def _allow(self, st: dict) -> bool:
+        now = time.monotonic()
+        st["tokens"] = min(self.ACTION_BURST, st["tokens"] + (now - st["t"]) * self.ACTION_RATE)
+        st["t"] = now
+        if st["tokens"] < 1.0: return False
+        st["tokens"] -= 1.0
+        return True
 
     def _send(self, c: QLocalSocket, data: bytes):
         if c.state() != QLocalSocket.LocalSocketState.ConnectedState: return

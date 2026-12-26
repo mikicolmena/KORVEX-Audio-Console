@@ -27,73 +27,125 @@
     <label for="channel" data-t="channel">Canal</label>
     <select id="channel"></select>
   </div>
+  <div class="row" id="row-output" hidden>
+    <label for="output" data-t="output">Salida</label>
+    <select id="output"></select>
+  </div>
   <div class="row" id="row-step" hidden>
     <label for="step" data-t="step">Paso</label>
     <input id="step" type="range" min="1" max="20" value="2">
     <span class="val" id="step-val">2 %</span>
+  </div>
+  <div class="row" id="row-press" hidden>
+    <label for="press" data-t="press">Al pulsar</label>
+    <select id="press"></select>
+  </div>
+  <div class="row" id="row-preset" hidden>
+    <label for="preset" data-t="preset">Volumen</label>
+    <input id="preset" type="range" min="0" max="100" value="50">
+    <span class="val" id="preset-val">50 %</span>
   </div>
   <div class="hint" id="hint"></div>
 
 <script>
 "use strict";
 const T = {
-  es: { command: "Orden", channel: "Canal", step: "Paso", pick: "— Elige un canal —",
-        closed: "KORVEX Audio Console no está abierto: ábrelo para ver tus canales.",
-        hint_channel: "Rueda: girar = volumen, pulsar o tocar la pantalla = mute. Tecla: mute.",
+  es: { command: "Orden", channel: "Canal", output: "Salida", step: "Paso", press: "Al pulsar",
+        preset: "Volumen", pick: "— Elige un canal —", pick_out: "— Elige una salida —",
+        closed: "KORVEX Audio Console no está abierto: ábrelo para ver tus canales y salidas.",
+        old: "Actualiza KORVEX Audio Console: esta acción necesita la versión 1.11.3 o posterior.",
+        flatpak: "Usas OpenDeck en Flatpak y no tiene permiso para hablar con KORVEX. En una terminal: flatpak override --user --filesystem=xdg-run/korvex-audio-console.sock me.amankhanna.opendeck y reinicia OpenDeck.",
+        hint_channel: "Rueda: girar = volumen; pulsar o tocar la pantalla = lo que elijas en «Al pulsar».",
         hint_mic: "KORVEX Mic si está activado; si no, el micrófono del sistema.",
+        hint_second: "La segunda salida de Salida Maestra (dos auriculares, auriculares + altavoces…).",
+        press_modes: { mute: "Mute", toggle: "Encender / apagar", up: "Subir un paso",
+                       down: "Bajar un paso", set: "Poner un volumen fijo" },
         cmds: { "mute:*": "Mutear / desmutear todo", "mic:mute": "Micrófono: mute",
                 "mic:noise": "Micrófono: reducción de ruido", "mic:comp": "Micrófono: compresor",
+                "mic:eq": "Micrófono: ecualizador sí / no",
                 "mic:monitor": "Micrófono: oírte", "duck": "Ducking sí / no",
                 "limiter": "Limitador sí / no", "output:next": "Siguiente salida de audio",
+                "output": "Pasar a una salida concreta", "second:toggle": "Doble salida sí / no",
                 "eq": "Ecualizador de un canal sí / no", "night": "Modo noche de un canal",
                 "show": "Mostrar / ocultar KORVEX" } },
-  en: { command: "Command", channel: "Channel", step: "Step", pick: "— Pick a channel —",
-        closed: "KORVEX Audio Console is not running: open it to see your channels.",
-        hint_channel: "Dial: turn = volume, press or touch the screen = mute. Key: mute.",
+  en: { command: "Command", channel: "Channel", output: "Output", step: "Step", press: "On press",
+        preset: "Volume", pick: "— Pick a channel —", pick_out: "— Pick an output —",
+        closed: "KORVEX Audio Console is not running: open it to see your channels and outputs.",
+        old: "Update KORVEX Audio Console: this action needs version 1.11.3 or later.",
+        flatpak: "You use the OpenDeck Flatpak and it is not allowed to talk to KORVEX. In a terminal: flatpak override --user --filesystem=xdg-run/korvex-audio-console.sock me.amankhanna.opendeck and restart OpenDeck.",
+        hint_channel: "Dial: turn = volume; press or touch the screen = what you pick in “On press”.",
         hint_mic: "KORVEX Mic if enabled; otherwise the system microphone.",
+        hint_second: "The second output from Master Output (two headphones, headphones + speakers…).",
+        press_modes: { mute: "Mute", toggle: "Turn on / off", up: "Raise one step",
+                       down: "Lower one step", set: "Set a fixed volume" },
         cmds: { "mute:*": "Mute / unmute everything", "mic:mute": "Microphone: mute",
                 "mic:noise": "Microphone: noise reduction", "mic:comp": "Microphone: compressor",
+                "mic:eq": "Microphone: equalizer on / off",
                 "mic:monitor": "Microphone: hear yourself", "duck": "Ducking on / off",
                 "limiter": "Limiter on / off", "output:next": "Next audio output",
+                "output": "Switch to a specific output", "second:toggle": "Dual output on / off",
                 "eq": "Channel equalizer on / off", "night": "Channel night mode",
                 "show": "Show / hide KORVEX" } },
 };
 const NEEDS_CHANNEL = ["eq", "night"];
-let ws, uuid, action, context, settings = {}, lang = "es", channels = [], connected = false;
+const NEEDS_V2 = ["output", "second:toggle"];
+let ws, uuid, action = "", settings = {}, lang = "es", channels = [], outputs = [];
+let connected = false, proto = 2, flatpak = false;
 const $ = (id) => document.getElementById(id);
 
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function save() { send({ event: "setSettings", context: uuid, payload: settings }); }
 function t(k) { return (T[lang] || T.en)[k]; }
+const kind = () => action.split(".").pop();     // channel, mic, second, command
 
-function fillChannels() {
-  const sel = $("channel"); sel.textContent = "";
-  const opt0 = new Option(t("pick"), ""); sel.add(opt0);
-  for (const c of channels) sel.add(new Option(c.name, c.id));
-  // Un canal guardado que ahora no existe (KORVEX cerrado): se mantiene
-  if (settings.channel && !channels.some((c) => c.id === settings.channel))
-    sel.add(new Option(settings.name || settings.channel, settings.channel));
-  sel.value = settings.channel || "";
+function fillSelect(sel, items, current, placeholder, savedName) {
+  sel.textContent = "";
+  sel.add(new Option(placeholder, ""));
+  for (const it of items) sel.add(new Option(it.name, it.id));
+  // Lo guardado que ahora no está (KORVEX cerrado, dispositivo desconectado): se mantiene
+  if (current && !items.some((x) => x.id === current)) sel.add(new Option(savedName || current, current));
+  sel.value = current || "";
 }
 
 function render() {
   document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
-  const isChan = action.endsWith(".channel"), isMic = action.endsWith(".mic");
-  const isCmd = action.endsWith(".command");
+  const k = kind(), isCmd = k === "command", isVol = ["channel", "mic", "second"].includes(k);
+  const cmd = settings.command || "mute:*";
   $("row-command").hidden = !isCmd;
-  $("row-step").hidden = isCmd;
-  $("row-channel").hidden = !(isChan || (isCmd && NEEDS_CHANNEL.includes(settings.command)));
+  $("row-step").hidden = !isVol;
+  $("row-press").hidden = !isVol;
+  $("row-channel").hidden = !(k === "channel" || (isCmd && NEEDS_CHANNEL.includes(cmd)));
+  $("row-output").hidden = !(isCmd && cmd === "output");
   if (isCmd) {
     const sel = $("command"); sel.textContent = "";
-    for (const [k, v] of Object.entries(t("cmds"))) sel.add(new Option(v, k));
-    sel.value = settings.command || "mute:*";
+    for (const [key, v] of Object.entries(t("cmds"))) sel.add(new Option(v, key));
+    sel.value = cmd;
+  }
+  if (isVol) {
+    const def = k === "second" ? "toggle" : "mute";
+    const sel = $("press"); sel.textContent = "";
+    for (const m of [def, "up", "down", "set"]) sel.add(new Option(t("press_modes")[m], m));
+    sel.value = [def, "up", "down", "set"].includes(settings.press) ? settings.press : def;
+    $("row-preset").hidden = sel.value !== "set";
+  } else {
+    $("row-preset").hidden = true;
   }
   const step = Math.max(1, Math.min(20, parseInt(settings.step || 2, 10) || 2));
   $("step").value = step; $("step-val").textContent = step + " %";
-  fillChannels();
+  const preset = Math.max(0, Math.min(100, parseInt(settings.preset ?? 50, 10)));
+  $("preset").value = isNaN(preset) ? 50 : preset;
+  $("preset-val").textContent = $("preset").value + " %";
+  fillSelect($("channel"), channels, settings.channel, t("pick"), settings.name);
+  fillSelect($("output"), outputs, settings.output, t("pick_out"), settings.output_name);
+  const needsV2 = k === "second" || (isCmd && NEEDS_V2.includes(cmd));
   const hint = $("hint");
-  hint.textContent = !connected ? t("closed") : isMic ? t("hint_mic") : isChan ? t("hint_channel") : "";
-  hint.classList.toggle("warn", !connected);
+  let msg = "", warn = false;
+  if (!connected) { msg = flatpak ? t("flatpak") : t("closed"); warn = true; }
+  else if (needsV2 && proto < 2) { msg = t("old"); warn = true; }
+  else if (k === "mic") msg = t("hint_mic");
+  else if (k === "second") msg = t("hint_second");
+  else if (k === "channel") msg = t("hint_channel");
+  hint.textContent = msg; hint.classList.toggle("warn", warn);
 }
 
 $("command").addEventListener("change", (e) => { settings.command = e.target.value; save(); render(); });
@@ -103,24 +155,35 @@ $("channel").addEventListener("change", (e) => {
   settings.name = c ? c.name : "";
   save();
 });
+$("output").addEventListener("change", (e) => {
+  settings.output = e.target.value;
+  const o = outputs.find((x) => x.id === e.target.value);
+  settings.output_name = o ? o.name : "";
+  save();
+});
+$("press").addEventListener("change", (e) => { settings.press = e.target.value; save(); render(); });
 $("step").addEventListener("input", (e) => { $("step-val").textContent = e.target.value + " %"; });
 $("step").addEventListener("change", (e) => { settings.step = parseInt(e.target.value, 10); save(); });
+$("preset").addEventListener("input", (e) => { $("preset-val").textContent = e.target.value + " %"; });
+$("preset").addEventListener("change", (e) => { settings.preset = parseInt(e.target.value, 10); save(); });
 
 function connect(port, inUUID, registerEvent, info, actionInfo) {
   uuid = inUUID;
-  try { const ai = JSON.parse(actionInfo); action = ai.action || ""; context = ai.context;
+  try { const ai = JSON.parse(actionInfo); action = ai.action || "";
         settings = (ai.payload && ai.payload.settings) || {}; } catch (e) { action = ""; }
   try { const i = JSON.parse(info); lang = String(i.application.language || "en").startsWith("es") ? "es" : "en"; } catch (e) {}
   render();
   ws = new WebSocket("ws://127.0.0.1:" + port);
   ws.onopen = () => {
     send({ event: registerEvent, uuid: inUUID });
-    send({ event: "sendToPlugin", action: action, context: inUUID, payload: { request: "channels" } });
+    send({ event: "sendToPlugin", action: action, context: inUUID, payload: { request: "lists" } });
   };
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.event === "sendToPropertyInspector" && m.payload) {
-      channels = m.payload.channels || []; connected = !!m.payload.connected;
+      channels = m.payload.channels || []; outputs = m.payload.outputs || [];
+      connected = !!m.payload.connected; proto = m.payload.proto || 1;
+      flatpak = !!m.payload.flatpak;
       if (m.payload.lang) lang = m.payload.lang;
       render();
     } else if (m.event === "didReceiveSettings" && m.payload) {

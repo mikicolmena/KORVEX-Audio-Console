@@ -1,6 +1,7 @@
 # Artefactos de compilación (el .deb se publica en Releases)
 build_deb/
 *.deb
+com.korvex.audioconsole.sdPlugin.zip
 __pycache__/
 *.pyc
 .pytest_cache/

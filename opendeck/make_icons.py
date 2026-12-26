@@ -63,6 +63,19 @@ def bolt(p: QPainter, s: float, color: QColor):
     p.fillPath(path, color)
 
 
+def headphones(p: QPainter, s: float, color: QColor):
+    """Doble salida: unos auriculares y un altavoz pequeño."""
+    pen = QPen(color, 0.06 * s, cap=Qt.PenCapStyle.RoundCap); p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawArc(QRectF(0.16 * s, 0.20 * s, 0.44 * s, 0.44 * s), 0, 180 * 16)
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(color)
+    p.drawRoundedRect(QRectF(0.13 * s, 0.42 * s, 0.11 * s, 0.22 * s), 0.04 * s, 0.04 * s)
+    p.drawRoundedRect(QRectF(0.52 * s, 0.42 * s, 0.11 * s, 0.22 * s), 0.04 * s, 0.04 * s)
+    p.drawRoundedRect(QRectF(0.66 * s, 0.48 * s, 0.20 * s, 0.30 * s), 0.04 * s, 0.04 * s)
+    p.setBrush(PANEL_BG)
+    p.drawEllipse(QPointF(0.76 * s, 0.66 * s), 0.055 * s, 0.055 * s)
+
+
 def draw(name: str, size: int, glyph, key: bool, extra=None, color=WHITE, ring=None):
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
@@ -84,6 +97,15 @@ def draw(name: str, size: int, glyph, key: bool, extra=None, color=WHITE, ring=N
     img.save(os.path.join(OUT, name))
 
 
+def dial(name: str, glyph, color, size=96):
+    """Icono de la pantalla de una rueda (sin fondo: la pantalla ya es negra)."""
+    img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    glyph(p, float(size), color); p.end()
+    img.save(os.path.join(OUT, name))
+
+
 def icon_set(base: str, glyph, key=False, extra=None, color=WHITE, ring=None, size=72):
     draw(f"{base}.png", size, glyph, key, extra, color, ring)
     draw(f"{base}@2x.png", size * 2, glyph, key, extra, color, ring)
@@ -99,11 +121,22 @@ def main():
     icon_set("channel", chan, size=20)
     icon_set("mic", mic, size=20)
     icon_set("command", bolt, size=20)
+    icon_set("second", headphones, size=20)
+    second_off = lambda p, s, c: (headphones(p, s, c), slash(p, s, DANGER))
     # Teclas: normal / silenciado / activo
     icon_set("channel_key", chan, key=True, color=WHITE, ring=ACCENT)
     icon_set("channel_muted_key", chan_muted, key=True, color=MUTED, ring=DANGER)
     icon_set("mic_key", mic, key=True, color=WHITE, ring=ACCENT)
     icon_set("mic_muted_key", mic_muted, key=True, color=MUTED, ring=DANGER)
+    icon_set("second_key", headphones, key=True, color=WHITE, ring=ACCENT)
+    icon_set("second_muted_key", second_off, key=True, color=MUTED, ring=DANGER)
+    # Pantalla de las ruedas (el plugin elige el icono según el estado)
+    dial("dial_channel.png", chan, WHITE)
+    dial("dial_channel_muted.png", chan_muted, MUTED)
+    dial("dial_mic.png", mic, WHITE)
+    dial("dial_mic_muted.png", mic_muted, MUTED)
+    dial("dial_second.png", headphones, WHITE)
+    dial("dial_second_muted.png", second_off, MUTED)
     icon_set("command_key", bolt, key=True, color=MUTED, ring=None)
     icon_set("command_on_key", bolt, key=True, color=WHITE, ring=SUCCESS)
     # Icono del plugin y de su categoría: el logo de KORVEX

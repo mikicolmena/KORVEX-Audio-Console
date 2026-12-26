@@ -92,6 +92,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
         self._peak_lock = threading.Lock()
         self._peak_readers: Dict[str, PeakReader] = {}
         self._spectrum = None                          # SpectrumReader del analizador
+        self._last_bands = None                        # lo último que se mandó de él
         self._original_default_sink_name: Optional[str] = None
         self._active_output: str = ""      # dispositivo físico al que va el Master
         self._active_second: str = ""      # dispositivo de la segunda salida (si suena)

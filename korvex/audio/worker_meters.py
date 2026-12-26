@@ -70,7 +70,7 @@ class MetersMixin:
             if cur.device == dev and time.time() - cur.started_at < 5.0: return   # parec murió hace nada
             cur.stop(); self._spectrum = cur = None
         if dev and cur is None:
-            self._spectrum = SpectrumReader(dev); self._spectrum.start()
+            self._spectrum = SpectrumReader(dev); self._spectrum.start(); self._last_bands = None
 
     @pyqtSlot(bool)
     def set_meters_enabled(self, enabled: bool):
@@ -132,7 +132,9 @@ class MetersMixin:
         if not self._running or self._stopping or self._reconnecting: return
         if self._spectrum is not None:
             bands = self._spectrum.bands()
-            if bands is not None:
+            # Igual que los vúmetros: si no cambió (silencio), no se repinta
+            if bands is not None and bands != self._last_bands:
+                self._last_bands = bands
                 try: self.spectrum_updated.emit(bands)
                 except Exception: pass
         with self._peak_lock:

@@ -13,6 +13,7 @@ Formato (el canal es su nombre visible o su sink):
     night:Gaming      activar / quitar el modo noche del canal
     mic:mute          mutear / desmutear el micrófono
     mic:up, mic:down  subir / bajar el micrófono 5 % (mic:up:2: con otro paso)
+    mic:set:80        poner el volumen exacto del micrófono (0-100)
     mic:noise         activar / quitar la reducción de ruido
     mic:comp          activar / quitar el compresor de voz
     mic:eq            quitar / volver a poner el ecualizador del micro
@@ -20,6 +21,12 @@ Formato (el canal es su nombre visible o su sink):
     limiter           activar / quitar el limitador de la salida
     duck              activar / quitar el ducking
     output:next       pasar a la siguiente salida (auriculares, altavoces…)
+    output:Auriculares  pasar a esa salida (su nombre visible o su sink)
+    second:toggle     activar / quitar la doble salida
+    second:up, second:down, second:set:80   volumen de la doble salida (second:up:2…)
+
+Las de volumen que llegan seguidas (una rueda girando, una tecla que se
+repite) se juntan en una sola (ver VolumeBatch): el motor no se atasca.
 """
 
 from dataclasses import dataclass
@@ -47,19 +54,27 @@ HELP_LINES = (
     ("mic:monitor", N_("oírte / dejar de oírte")),
     ("limiter / duck", N_("limitador de la salida / ducking")),
     ("output:next", N_("siguiente salida de audio")),
+    ("output:HDMI", N_("pasar a esa salida de audio")),
+    ("mic:set:80", N_("volumen exacto del micrófono")),
+    ("second:toggle", N_("doble salida sí / no")),
+    ("second:up / second:down / second:set:80", N_("volumen de la doble salida")),
 )
 
 # Órdenes sin canal (además de show y mic:mute)
 GLOBAL_ACTIONS = ("mic:up", "mic:down", "mic:noise", "mic:comp", "mic:eq", "mic:monitor",
-                  "limiter", "duck", "output:next")
+                  "limiter", "duck", "output:next", "second:toggle", "second:up", "second:down")
+# Las que aceptan un número detrás: el paso (up/down, 1-100) o el volumen (set, 0-100)
+STEP_ACTIONS = ("mic:up", "mic:down", "second:up", "second:down")
+SET_ACTIONS = ("mic:set", "second:set")
 
 
 @dataclass(frozen=True)
 class Action:
     kind: str                  # "show", "mute", "up", "down", "set", "eq", "night",
-                               # "mic_mute" o "global" (channel = la orden, p. ej. "duck")
+                               # "mic_mute", "output" (channel = la salida) o
+                               # "global" (channel = la orden, p. ej. "duck")
     channel: str = ""
-    value: Optional[int] = None   # set: volumen; up/down y mic:up/mic:down: el paso
+    value: Optional[int] = None   # set y mic:set: volumen; up/down y mic:up…: el paso
 
 
 def _split_step(rest: str):
@@ -80,11 +95,14 @@ def parse_action(spec: str) -> Optional[Action]:
         return Action("mic_mute")
     if spec in GLOBAL_ACTIONS:
         return Action("global", spec)
-    for cmd in ("mic:up", "mic:down"):
+    for cmd in STEP_ACTIONS + SET_ACTIONS:
         if spec.startswith(cmd + ":"):
             num = spec[len(cmd) + 1:].strip()
-            if num.isdigit() and 1 <= int(num) <= 100:
-                return Action("global", cmd, int(num))
+            if not num.isdigit(): return None
+            n = int(num)
+            if cmd in SET_ACTIONS: return Action("global", cmd, min(100, n))
+            return Action("global", cmd, n) if 1 <= n <= 100 else None
+        if spec == cmd and cmd in SET_ACTIONS:
             return None
     act, sep, rest = spec.partition(":")
     if not sep or not rest:
@@ -94,6 +112,8 @@ def parse_action(spec: str) -> Optional[Action]:
         return Action(act, ch, step)
     if act in ("mute", "eq", "night"):
         return Action(act, rest)
+    if act == "output":
+        return Action("output", rest.strip()) if rest.strip() else None
     if act == "set":
         # El nombre del canal puede llevar «:»; el número va al final
         ch, sep, num = rest.rpartition(":")
@@ -101,3 +121,43 @@ def parse_action(spec: str) -> Optional[Action]:
             return None
         return Action("set", ch, max(0, min(100, int(num))))
     return None
+
+
+def global_spec(act: Action) -> str:
+    """Action "global" -> el texto que entiende el motor ("mic:up:2", "duck")."""
+    return f"{act.channel}:{act.value}" if act.value is not None else act.channel
+
+
+class VolumeBatch:
+    """Junta las órdenes de volumen que llegan seguidas (una rueda que gira
+    rápido, una tecla que se repite, dos ruedas a la vez…) para que el motor
+    haga UNA sola por canal en vez de cientos en cola.
+
+    Por cada destino guarda un volumen exacto (si llegó un set) y lo que hay
+    que sumar después: up 2 + up 2 + set 50 + up 2 -> set 52."""
+
+    def __init__(self):
+        self._pending = {}                  # destino -> [exacto o None, suma]
+
+    def __bool__(self): return bool(self._pending)
+
+    def add(self, target, op: str, value: Optional[int]):
+        """op: "up", "down" (value = paso o None) o "set" (value = volumen)."""
+        p = self._pending.setdefault(target, [None, 0])
+        if op == "set":
+            p[0], p[1] = max(0, min(100, int(value or 0))), 0
+        else:
+            step = value if value is not None and 0 < value <= 100 else STEP
+            p[1] = max(-100, min(100, p[1] + (step if op == "up" else -step)))
+
+    def take(self):
+        """-> [(destino, "set"|"up"|"down", valor)] y se vacía. Sin cambio neto
+        (subir y bajar lo mismo) no queda nada."""
+        out = []
+        for target, (exact, rel) in self._pending.items():
+            if exact is not None:
+                out.append((target, "set", max(0, min(100, exact + rel))))
+            elif rel:
+                out.append((target, "up" if rel > 0 else "down", abs(rel)))
+        self._pending.clear()
+        return out

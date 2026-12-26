@@ -9,30 +9,53 @@ Solo usa la biblioteca estándar de Python. Habla con dos sitios:
 * KORVEX Audio Console, por su socket local (ver korvex/ipc.py): le manda las
   órdenes y recibe el estado SOLO cuando cambia (no hay sondeos).
 
-Consumo: un proceso dormido casi siempre. Los giros rápidos de una rueda se
-juntan en una sola orden cada ~40 ms.
+Lo que se toca se ve al momento (sin esperar a KORVEX) y se mantiene hasta
+que KORVEX lo confirma: girar muy rápido no hace saltar el número hacia
+atrás. Los giros se juntan en una orden cada ~40 ms por canal (aunque haya
+dos ruedas del mismo canal), con el volumen exacto que se ve.
+
+Consumo: un proceso dormido casi siempre.
 """
 
-import asyncio, base64, hashlib, json, os, struct, sys, time
+import asyncio, base64, hashlib, json, os, struct, sys, time, zlib
 
 ACTION_CHANNEL = "com.korvex.audioconsole.channel"
 ACTION_MIC = "com.korvex.audioconsole.mic"
+ACTION_SECOND = "com.korvex.audioconsole.second"
 ACTION_COMMAND = "com.korvex.audioconsole.command"
+VOLUME_ACTIONS = (ACTION_CHANNEL, ACTION_MIC, ACTION_SECOND)
 
-COALESCE_S = 0.04            # giros de una rueda: una orden cada 40 ms como mucho
-HOLD_S = 0.6                 # tras tocar algo, manda lo que se ve hasta que KORVEX lo confirme
+COALESCE_S = 0.04            # giros: una orden cada 40 ms como mucho por canal
+CONFIRM_S = 0.3              # lo tocado se da por bueno si KORVEX dice lo mismo pasado esto…
+HOLD_MAX_S = 2.0             # …y, si no lo dice nunca, se deja de mantener a los 2 s
 RECONNECT_MAX_S = 5.0
+PAINT_MIN_S = 0.033          # lo tocado se repinta como mucho ~30 veces/s
+DIAL_VALUE_MAX = 8           # letras que caben en el valor de la pantalla de una rueda
 MAX_FRAME = 16 << 20
+MAX_STATE_LINE = 1 << 20
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# OpenDeck en Flatpak: sin permiso no ve el socket de KORVEX (el panel lo explica)
+IN_FLATPAK = os.path.exists("/.flatpak-info")
 
 TEXTS = {
     "es": {"muted": "Silenciado", "closed": "KORVEX cerrado", "pick": "Elige canal",
            "missing": "No existe", "mic": "Micrófono", "all": "Todo", "out": "Salida",
-           "noise": "Ruido", "comp": "Compresor", "monitor": "Oírte", "night": "Noche"},
+           "noise": "Ruido", "comp": "Compresor", "monitor": "Oírte", "night": "Noche",
+           "second": "Doble salida", "off": "Apagada", "setup": "Sin configurar",
+           "pick_out": "Elige salida", "mic_eq": "EQ micro"},
     "en": {"muted": "Muted", "closed": "KORVEX closed", "pick": "Pick a channel",
            "missing": "Not found", "mic": "Microphone", "all": "All", "out": "Output",
-           "noise": "Noise", "comp": "Compressor", "monitor": "Monitor", "night": "Night"},
+           "noise": "Noise", "comp": "Compressor", "monitor": "Monitor", "night": "Night",
+           "second": "Dual output", "off": "Off", "setup": "Not set up",
+           "pick_out": "Pick output", "mic_eq": "Mic EQ"},
 }
+
+
+def _mic_eq_on(st, ch):
+    m = st["mic"]
+    return bool(m.get("eq")) and not m.get("eq_bypass")
+
 
 # Órdenes de la acción «Orden» -> (texto corto, cómo saber si está activa)
 COMMANDS = {
@@ -41,10 +64,13 @@ COMMANDS = {
     "mic:mute": ("mic", lambda st, ch: st["mic"]["mute"]),
     "mic:noise": ("noise", lambda st, ch: st["mic"]["noise"]),
     "mic:comp": ("comp", lambda st, ch: st["mic"]["comp"]),
+    "mic:eq": ("mic_eq", _mic_eq_on),
     "mic:monitor": ("monitor", lambda st, ch: st["mic"]["monitor"]),
     "duck": ("Ducking", lambda st, ch: st["ducking"]),
     "limiter": ("Limit.", lambda st, ch: st["limiter"]),
     "output:next": ("out", None),
+    "output": ("out", None),                     # una salida concreta (settings.output)
+    "second:toggle": ("second", lambda st, ch: (st.get("second") or {}).get("enabled")),
     "show": ("KORVEX", None),
     "eq": ("EQ", lambda st, ch: bool(ch) and ch["eq"] and not ch["eq_bypass"]),
     "night": ("night", lambda st, ch: bool(ch) and ch["night"]),
@@ -116,6 +142,8 @@ class WebSocket:
         return cls(reader, writer)
 
     async def send(self, obj):
+        # Una sola escritura por mensaje: aunque se llame desde varias tareas
+        # a la vez, las tramas nunca se mezclan
         self.w.write(ws_frame(json.dumps(obj, separators=(",", ":")).encode()))
         await self.w.drain()
 
@@ -137,71 +165,263 @@ class WebSocket:
                 self.w.write(ws_frame(data, 10)); await self.w.drain(); continue
             if op == 10: continue
             parts.append(data)
+            if sum(map(len, parts)) > MAX_FRAME: raise ConnectionError("mensaje demasiado grande")
             if fin:
-                try: return json.loads(b"".join(parts).decode("utf-8"))
+                try: msg = json.loads(b"".join(parts).decode("utf-8"))
                 except ValueError: parts = []; continue
+                if isinstance(msg, dict): return msg
+                parts = []
 
 
 # =============================================================================
-# Qué pintar (funciones puras: se prueban sin OpenDeck ni KORVEX)
+# Imagen de las teclas: su icono + una barra con el volumen (PNG sin
+# dependencias). Si algo falla, la tecla se queda con su icono y su texto.
+# =============================================================================
+def png_decode(data: bytes):
+    """PNG RGBA/RGB de 8 bits sin entrelazar (los que genera make_icons.py)
+    -> (ancho, alto, bytearray RGBA)."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n": raise ValueError("no es PNG")
+    pos, idat, ihdr = 8, [], None
+    while pos < len(data):
+        n, kind = struct.unpack("!I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + n]; pos += 12 + n
+        if kind == b"IHDR": ihdr = struct.unpack("!IIBBBBB", chunk)
+        elif kind == b"IDAT": idat.append(chunk)
+        elif kind == b"IEND": break
+    if ihdr is None: raise ValueError("PNG sin cabecera")
+    w, h, depth, ctype, _c, _f, interlace = ihdr
+    if depth != 8 or ctype not in (2, 6) or interlace: raise ValueError("PNG no admitido")
+    bpp = 4 if ctype == 6 else 3
+    raw = zlib.decompress(b"".join(idat))
+    stride = w * bpp
+    out, prev = bytearray(), bytearray(stride)
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if f == 1: line[i] = (line[i] + a) & 255
+            elif f == 2: line[i] = (line[i] + b) & 255
+            elif f == 3: line[i] = (line[i] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        if bpp == 4: out += line
+        else:
+            for x in range(w): out += line[x * 3:x * 3 + 3] + b"\xff"
+    return w, h, out
+
+
+def png_encode(w: int, h: int, rgba) -> bytes:
+    def chunk(kind, body):
+        return struct.pack("!I", len(body)) + kind + body + \
+            struct.pack("!I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    stride = w * 4
+    raw = b"".join(b"\x00" + bytes(rgba[y * stride:(y + 1) * stride]) for y in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def _rgb(hexcolor: str):
+    h = hexcolor.lstrip("#")
+    return bytes(int(h[i:i + 2], 16) for i in (0, 2, 4)) + b"\xff"
+
+
+BAR_TRACK, BAR_FILL, BAR_MUTED = _rgb("#2A2A35"), _rgb("#5E6AD2"), _rgb("#6B6B7A")
+
+
+def draw_level(w: int, h: int, base, level: int, muted: bool) -> bytearray:
+    """Barra vertical a la derecha del dibujo (la parte de arriba de la tecla;
+    abajo va el texto)."""
+    img = bytearray(base)
+    x0, x1 = int(w * 0.80), int(w * 0.87)
+    y0, y1 = int(h * 0.15), int(h * 0.60)
+    fill_from = y1 - round((y1 - y0) * max(0, min(100, level)) / 100)
+    fill = BAR_MUTED if muted else BAR_FILL
+    for y in range(y0, y1):
+        px = fill if y >= fill_from else BAR_TRACK
+        row = (y * w + x0) * 4
+        img[row:row + (x1 - x0) * 4] = px * (x1 - x0)
+    return img
+
+
+class KeyImages:
+    """Imágenes de las teclas ya hechas (data: URL), guardadas por si se
+    repiten: girar arriba y abajo no vuelve a comprimir nada."""
+    LIMIT = 512
+
+    def __init__(self, folder: str = os.path.join(HERE, "icons")):
+        self.folder, self._bases, self._cache = folder, {}, {}
+
+    def _base(self, name: str):
+        if name not in self._bases:
+            try:
+                with open(os.path.join(self.folder, name + "@2x.png"), "rb") as f:
+                    self._bases[name] = png_decode(f.read())
+            except (OSError, ValueError, zlib.error, struct.error) as e:
+                log(f"icono {name}: {e}")
+                self._bases[name] = None
+        return self._bases[name]
+
+    def get(self, name: str, level: int, muted: bool):
+        key = (name, int(level), bool(muted))
+        url = self._cache.get(key)
+        if url is not None: return url
+        base = self._base(name)
+        if base is None: return None
+        w, h, px = base
+        url = "data:image/png;base64," + base64.b64encode(
+            png_encode(w, h, draw_level(w, h, px, level, muted))).decode()
+        if len(self._cache) >= self.LIMIT: self._cache.clear()
+        self._cache[key] = url
+        return url
+
+
+# =============================================================================
+# Qué pintar y qué mandar (funciones puras: se prueban sin OpenDeck ni KORVEX)
 # =============================================================================
 def find_channel(state, ch_id: str):
     if not state or not ch_id: return None
-    return next((c for c in state["channels"] if c["id"] == ch_id), None) or \
-        next((c for c in state["channels"] if c["name"].lower() == ch_id.lower()), None)
+    chans = state.get("channels") or []
+    return next((c for c in chans if c["id"] == ch_id), None) or \
+        next((c for c in chans if c["name"].lower() == ch_id.lower()), None)
+
+
+def target_key(action: str, settings: dict, state):
+    """A qué controla una acción de volumen: ("ch", sink), ("mic",),
+    ("second",) o None (canal sin elegir, KORVEX cerrado…)."""
+    if action == ACTION_MIC: return ("mic",)
+    if action == ACTION_SECOND: return ("second",)
+    if action == ACTION_CHANNEL:
+        ch = find_channel(state, settings.get("channel", ""))
+        return ("ch", ch["id"]) if ch else None
+    return None
+
+
+def target_of(state, key):
+    """El dict del estado que corresponde a una clave de target_key."""
+    if state is None or key is None: return None
+    if key[0] == "ch": return next((c for c in state.get("channels") or [] if c["id"] == key[1]), None)
+    if key[0] == "mic": return state.get("mic")
+    if key[0] == "second": return state.get("second")
+    return None
+
+
+def with_overlay(state, local: dict):
+    """El estado tal como debe verse: lo de KORVEX con lo recién tocado encima."""
+    if state is None or not local: return state
+    st = dict(state)
+    st["channels"] = [dict(c) for c in state.get("channels") or []]
+    st["mic"] = dict(state.get("mic") or {})
+    st["second"] = dict(state.get("second") or {})
+    for key, o in local.items():
+        t = target_of(st, key)
+        if t is not None: t.update(o["fields"])
+    return st
+
+
+def setting_int(settings: dict, name: str, default: int, lo: int, hi: int) -> int:
+    try: return max(lo, min(hi, int(settings.get(name, default))))
+    except (TypeError, ValueError): return default
+
+
+def step_of(settings: dict) -> int:
+    return setting_int(settings, "step", 2, 1, 20)
+
+
+def press_of(action: str, settings: dict) -> str:
+    """Qué hace pulsar: mute (doble salida: toggle), up, down o set (preset)."""
+    default = "toggle" if action == ACTION_SECOND else "mute"
+    p = settings.get("press", default)
+    return p if p in (default, "up", "down", "set") else default
 
 
 def render(action: str, settings: dict, state, lang: str = "es") -> dict:
-    """-> {"title", "value", "indicator", "state"} de una tecla o rueda."""
+    """-> {"title", "value", "indicator", "state", "level", "muted"} de una
+    tecla o rueda (level = None: sin barra de volumen)."""
     t = TEXTS.get(lang, TEXTS["en"])
     if state is None:
-        return {"title": "KORVEX", "value": t["closed"], "indicator": 0, "state": 0}
+        return {"title": "KORVEX", "value": t["closed"], "indicator": 0, "state": 0,
+                "level": None, "muted": False}
     if action == ACTION_CHANNEL:
         ch = find_channel(state, settings.get("channel", ""))
         if ch is None:
             return {"title": settings.get("name") or "KORVEX",
                     "value": t["missing"] if settings.get("channel") else t["pick"],
-                    "indicator": 0, "state": 0}
+                    "indicator": 0, "state": 0, "level": None, "muted": False}
         return {"title": ch["name"], "value": t["muted"] if ch["mute"] else f"{ch['volume']} %",
-                "indicator": 0 if ch["mute"] else ch["volume"], "state": 1 if ch["mute"] else 0}
+                "indicator": ch["volume"], "state": 1 if ch["mute"] else 0,
+                "level": ch["volume"], "muted": bool(ch["mute"])}
     if action == ACTION_MIC:
         m = state["mic"]; vol = m.get("volume")
         value = t["muted"] if m["mute"] else (f"{vol} %" if vol is not None else "—")
-        return {"title": t["mic"], "value": value,
-                "indicator": 0 if m["mute"] or vol is None else vol, "state": 1 if m["mute"] else 0}
+        return {"title": t["mic"], "value": value, "indicator": vol or 0,
+                "state": 1 if m["mute"] else 0, "level": vol, "muted": bool(m["mute"])}
+    if action == ACTION_SECOND:
+        sc = state.get("second") or {}
+        if not sc.get("ready"):
+            return {"title": t["second"], "value": t["setup"], "indicator": 0, "state": 1,
+                    "level": None, "muted": False}
+        vol = int(sc.get("volume", 100))
+        on = bool(sc.get("enabled"))
+        return {"title": sc.get("name") or t["second"],
+                "value": f"{vol} %" if on else t["off"], "indicator": vol,
+                "state": 0 if on else 1, "level": vol, "muted": not on}
     cmd = settings.get("command", "mute:*")
-    base = cmd.split(":", 1)[0] if cmd.startswith(("eq:", "night:")) else cmd
-    label, is_on = COMMANDS.get(base, (cmd, None))
+    label, is_on = COMMANDS.get(cmd, (cmd, None))
     label = t.get(label, label)
-    ch = find_channel(state, settings.get("channel", "")) if base in ("eq", "night") else None
-    if base in ("eq", "night") and ch: label = f"{label}\n{ch['name']}"
-    if base == "output:next": label = f"{label}\n{state.get('output', '')}"
-    on = bool(is_on(state, ch)) if is_on else False
-    return {"title": label, "value": "", "indicator": 0, "state": 1 if on else 0}
+    ch = find_channel(state, settings.get("channel", "")) if cmd in ("eq", "night") else None
+    if cmd in ("eq", "night") and ch: label = f"{label}\n{ch['name']}"
+    on = False
+    if cmd == "output:next": label = f"{label}\n{state.get('output', '')}"
+    elif cmd == "output":
+        want = settings.get("output", "")
+        outs = state.get("outputs") or []
+        name = next((o["name"] for o in outs if o["id"] == want), "") or settings.get("output_name", "")
+        label = name or t["pick_out"]
+        on = bool(want) and state.get("output_id") == want
+    if is_on:
+        try: on = bool(is_on(state, ch))
+        except (KeyError, TypeError): on = False
+    return {"title": label, "value": "", "indicator": 0, "state": 1 if on else 0,
+            "level": None, "muted": False}
 
 
-def command_for(action: str, settings: dict, event: str, delta: int = 0) -> str:
-    """Orden de KORVEX para un evento (o "" si no hace nada)."""
-    ch = settings.get("channel", "")
-    if action == ACTION_CHANNEL:
-        if not ch: return ""
-        if event == "rotate":
-            return f"{'up' if delta > 0 else 'down'}:{ch}:{min(100, abs(delta))}" if delta else ""
-        return f"mute:{ch}"
-    if action == ACTION_MIC:
-        if event == "rotate":
-            return f"mic:{'up' if delta > 0 else 'down'}:{min(100, abs(delta))}" if delta else ""
-        return "mic:mute"
-    if event == "rotate": return ""
+def volume_command(key, op: str, value: int = 0, proto: int = 2) -> str:
+    """Orden de KORVEX para un canal, el micro o la doble salida.
+    op: "set" (value = volumen), "up"/"down" (value = paso), "mute", "toggle"."""
+    if key is None: return ""
+    if key[0] == "ch":
+        ch = key[1]
+        if op == "mute": return f"mute:{ch}"
+        if op == "set": return f"set:{ch}:{max(0, min(100, value))}"
+        if op in ("up", "down") and value: return f"{op}:{ch}:{max(1, min(100, value))}"
+        return ""
+    if key[0] == "mic":
+        if op == "mute": return "mic:mute"
+        if op == "set" and proto >= 2: return f"mic:set:{max(0, min(100, value))}"
+        if op in ("up", "down") and value: return f"mic:{op}:{max(1, min(100, value))}"
+        return ""
+    if key[0] == "second" and proto >= 2:
+        if op in ("toggle", "mute"): return "second:toggle"
+        if op == "set": return f"second:set:{max(0, min(100, value))}"
+        if op in ("up", "down") and value: return f"second:{op}:{max(1, min(100, value))}"
+    return ""
+
+
+def command_for(settings: dict) -> str:
+    """Orden de KORVEX de una tecla «Orden» (o "" si no hace nada)."""
     cmd = settings.get("command", "mute:*")
     if cmd in ("eq", "night"):
+        ch = settings.get("channel", "")
         return f"{cmd}:{ch}" if ch else ""
+    if cmd == "output":
+        out = str(settings.get("output", "")).strip()
+        return f"output:{out}" if out and "\n" not in out else ""
     return cmd if cmd in COMMANDS else ""
-
-
-def step_of(settings: dict) -> int:
-    try: return max(1, min(20, int(settings.get("step", 2))))
-    except (TypeError, ValueError): return 2
 
 
 # =============================================================================
@@ -209,20 +429,43 @@ def step_of(settings: dict) -> int:
 # =============================================================================
 class Plugin:
     def __init__(self, port: int, uuid: str, register_event: str, info: dict, ws_factory=None,
-                 korvex_path: str = None):
+                 korvex_path: str = None, images: KeyImages = None):
         self.port, self.uuid, self.register_event = port, uuid, register_event
         lang = ((info or {}).get("application") or {}).get("language", "en")
         self.lang = "es" if str(lang).startswith("es") else "en"
         self.ws = None
         self._ws_factory = ws_factory or (lambda: WebSocket.connect("127.0.0.1", port))
         self.korvex_path = korvex_path or korvex_socket_path()
+        self.images = images or KeyImages()
         self.kw = None                       # escritor del socket de KORVEX
         self.state = None                    # último estado de KORVEX (None = cerrado)
         self.contexts = {}                   # context -> {"action", "settings", "encoder"}
         self.sent = {}                       # context -> lo último pintado
-        self.pending = {}                    # context -> giro acumulado sin mandar
-        self.hold = {}                       # context -> hasta cuándo manda lo que se ve
+        self.local = {}                      # destino -> {"fields": {...}, "t": cuándo}
+        self.pending = {}                    # destino -> ("set", vol) | ("rel", suma)
+        self._timers = {}                    # destino -> revisión programada de lo tocado
+        self._tasks = set()                  # tareas sueltas (que no las borre el GC)
         self._flush_task = None
+        self._repaint_soon = False
+        self._last_paint = 0.0
+
+    @property
+    def proto(self) -> int:
+        try: return int((self.state or {}).get("v", 1))
+        except (TypeError, ValueError): return 1
+
+    def view(self):
+        return with_overlay(self.state, self.local)
+
+    def _spawn(self, coro):
+        t = asyncio.ensure_future(coro)
+        self._tasks.add(t); t.add_done_callback(self._task_done)
+        return t
+
+    def _task_done(self, t):
+        self._tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            log(f"tarea: {t.exception()!r}")
 
     # ---------------- OpenDeck ----------------
     async def run(self):
@@ -234,78 +477,139 @@ class Plugin:
                 msg = await self.ws.recv()
                 if msg is None: break
                 try: await self.on_event(msg)
-                except Exception as e: log(f"evento {msg.get('event')}: {e}")
+                except (KeyError, TypeError, ValueError, AttributeError) as e:
+                    log(f"evento {msg.get('event')}: {e!r}")
         finally:
             korvex.cancel()
+            for t in list(self._tasks): t.cancel()
+            for h in self._timers.values(): h.cancel()
 
     async def on_event(self, m: dict):
         ev, ctx = m.get("event"), m.get("context")
+        if isinstance(ctx, (dict, list)): ctx = json.dumps(ctx, sort_keys=True)
         p = m.get("payload") or {}
+        if not isinstance(p, dict): p = {}
         if ev == "willAppear":
-            self.contexts[ctx] = {"action": m.get("action"), "settings": p.get("settings") or {},
+            settings = p.get("settings") if isinstance(p.get("settings"), dict) else {}
+            self.contexts[ctx] = {"action": m.get("action"), "settings": settings,
                                   "encoder": p.get("controller") == "Encoder"}
             self.sent.pop(ctx, None)
             await self.paint(ctx)
         elif ev == "willDisappear":
-            for d in (self.contexts, self.sent, self.pending, self.hold): d.pop(ctx, None)
+            self.contexts.pop(ctx, None); self.sent.pop(ctx, None)
         elif ev == "didReceiveSettings" and ctx in self.contexts:
-            self.contexts[ctx]["settings"] = p.get("settings") or {}
+            settings = p.get("settings") if isinstance(p.get("settings"), dict) else {}
+            self.contexts[ctx]["settings"] = settings
             self.sent.pop(ctx, None)
             await self.paint(ctx)
         elif ev == "dialRotate" and ctx in self.contexts:
             c = self.contexts[ctx]
-            self.optimistic(ctx, int(p.get("ticks", 0)) * step_of(c["settings"]))
+            try: ticks = int(p.get("ticks", 0))
+            except (TypeError, ValueError): ticks = 0
+            ticks = max(-50, min(50, ticks))
+            if c["action"] in VOLUME_ACTIONS and ticks:
+                self.turn(c, ticks * step_of(c["settings"]))
         elif ev in ("dialDown", "touchTap", "keyDown") and ctx in self.contexts:
-            c = self.contexts[ctx]
-            cmd = command_for(c["action"], c["settings"], "press")
-            await self.flush()          # un giro aún sin mandar va antes que la pulsación
-            if cmd and self.kw is not None and c["action"] in (ACTION_CHANNEL, ACTION_MIC):
-                target = self._target(c)
-                if target is not None:
-                    target["mute"] = not target["mute"]     # se ve al momento
-                    self._touch(ctx)
-            await self.send_korvex(cmd)
-        elif ev == "sendToPlugin" and ctx in self.contexts:
-            await self.send_channels(ctx, m.get("action"))
-        elif ev == "propertyInspectorDidAppear" and ctx in self.contexts:
-            await self.send_channels(ctx, m.get("action"))
+            await self.press(self.contexts[ctx])
+        elif ev in ("sendToPlugin", "propertyInspectorDidAppear") and ctx in self.contexts:
+            await self.send_lists(ctx, m.get("action"))
 
-    async def send_channels(self, ctx, action):
-        chans = [{"id": c["id"], "name": c["name"]} for c in (self.state or {}).get("channels", [])]
+    async def send_lists(self, ctx, action):
+        st = self.state or {}
+        chans = [{"id": c["id"], "name": c["name"]} for c in st.get("channels") or []]
+        outs = [{"id": o["id"], "name": o["name"]} for o in st.get("outputs") or []]
         await self.ws.send({"event": "sendToPropertyInspector", "action": action, "context": ctx,
-                            "payload": {"channels": chans, "connected": self.state is not None,
-                                        "lang": self.lang}})
+                            "payload": {"channels": chans, "outputs": outs,
+                                        "connected": self.state is not None,
+                                        "flatpak": IN_FLATPAK and not os.path.exists(self.korvex_path),
+                                        "proto": self.proto, "lang": self.lang}})
 
-    # ---------------- Giros: se muestra al momento y se manda junto ----------------
-    def optimistic(self, ctx, delta: int):
-        if not delta: return
-        self.pending[ctx] = self.pending.get(ctx, 0) + delta
-        # Lo que se ve cambia ya (sin esperar a KORVEX); KORVEX confirma después
-        target = self._target(self.contexts[ctx])
-        if target is not None and target.get("volume") is not None:
-            target["volume"] = max(0, min(100, target["volume"] + delta))
-            self._touch(ctx)
+    # ---------------- Tocar: se ve al momento y se manda junto ----------------
+    def turn(self, c, delta: int):
+        """Girar una rueda (o una tecla de subir/bajar)."""
+        key = target_key(c["action"], c["settings"], self.state)
+        cur = target_of(self.view(), key)
+        if cur is None or cur.get("volume") is None: return
+        if key[0] == "second" and not cur.get("ready"): return
+        new = max(0, min(100, int(cur["volume"]) + delta))
+        self._set_local(key, volume=new)
+        if self.proto >= 2 or key[0] == "ch":
+            self.pending[key] = ("set", new)
+        else:                                       # KORVEX antiguo: micro sin mic:set
+            kind, val = self.pending.get(key, ("rel", 0))
+            self.pending[key] = ("rel", (val if kind == "rel" else 0) + delta)
         if self._flush_task is None or self._flush_task.done():
-            self._flush_task = asyncio.ensure_future(self._flush_later())
+            self._flush_task = self._spawn(self._flush_later())
 
-    def _target(self, c):
-        if self.state is None: return None
-        if c["action"] == ACTION_MIC: return self.state["mic"]
-        if c["action"] == ACTION_CHANNEL:
-            return find_channel(self.state, c["settings"].get("channel", ""))
-        return None
+    async def press(self, c):
+        action, settings = c["action"], c["settings"]
+        if action == ACTION_COMMAND:
+            await self.flush()
+            await self.send_korvex(command_for(settings))
+            return
+        if action not in VOLUME_ACTIONS: return
+        mode = press_of(action, settings)
+        if mode in ("up", "down"):
+            self.turn(c, step_of(settings) * (1 if mode == "up" else -1)); return
+        key = target_key(action, settings, self.state)
+        cur = target_of(self.view(), key)
+        if key is None or cur is None: return
+        if mode == "set":
+            preset = setting_int(settings, "preset", 50, 0, 100)
+            self.turn(c, preset - int(cur.get("volume") or 0)); return
+        await self.flush()                  # un giro aún sin mandar va antes que el mute
+        if key[0] == "second":
+            if not cur.get("ready"): return
+            self._set_local(key, enabled=not cur.get("enabled"))
+            await self.send_korvex(volume_command(key, "toggle", proto=self.proto))
+        else:
+            self._set_local(key, mute=not cur.get("mute"))
+            await self.send_korvex(volume_command(key, "mute", proto=self.proto))
 
-    def _touch(self, ctx):
-        """Pinta ya lo tocado (y lo que muestra lo mismo) y lo mantiene un
-        momento: un estado de KORVEX que llegue antes de la confirmación no
-        lo hace parpadear hacia atrás."""
-        until = time.monotonic() + HOLD_S
-        same = self.contexts[ctx]["settings"].get("channel"), self.contexts[ctx]["action"]
-        for k, c in self.contexts.items():
-            if (c["settings"].get("channel"), c["action"]) == same: self.hold[k] = until
-        asyncio.ensure_future(self.paint_all(force=True))
-        asyncio.get_running_loop().call_later(HOLD_S + 0.05,
-                                            lambda: asyncio.ensure_future(self.paint_all()))
+    def _set_local(self, key, **fields):
+        o = self.local.setdefault(key, {"fields": {}, "t": 0.0})
+        o["fields"].update(fields); o["t"] = time.monotonic()
+        self.schedule_repaint()
+        # Revisar si KORVEX ya lo confirmó en cuanto se pueda y, si no, al final
+        old = self._timers.pop(key, None)
+        if old: old.cancel()
+        loop = asyncio.get_running_loop()
+        self._timers[key] = loop.call_later(CONFIRM_S + 0.01, self._recheck, key)
+
+    def _recheck(self, key):
+        self._timers.pop(key, None)
+        self.settle()
+        if key in self.local:
+            o = self.local[key]
+            wait = max(0.05, o["t"] + HOLD_MAX_S - time.monotonic() + 0.01)
+            self._timers[key] = asyncio.get_running_loop().call_later(wait, self._recheck, key)
+        self.schedule_repaint()
+
+    def settle(self):
+        """Deja de mantener lo tocado que KORVEX ya confirmó (o que lleva
+        demasiado sin confirmarse)."""
+        now = time.monotonic()
+        for key in list(self.local):
+            if key in self.pending: continue
+            o = self.local[key]
+            real = target_of(self.state, key)
+            age = now - o["t"]
+            same = real is not None and all(real.get(k) == v for k, v in o["fields"].items())
+            if (same and age >= CONFIRM_S) or age >= HOLD_MAX_S or real is None:
+                del self.local[key]
+
+    def schedule_repaint(self):
+        """Repinta enseguida, pero como mucho ~30 veces por segundo: girar a
+        lo loco no satura OpenDeck ni el USB de la Stream Deck."""
+        if self._repaint_soon: return
+        self._repaint_soon = True
+
+        async def later():
+            await asyncio.sleep(max(0.0, self._last_paint + PAINT_MIN_S - time.monotonic()))
+            self._repaint_soon = False
+            self._last_paint = time.monotonic()
+            await self.paint_all()
+        self._spawn(later())
 
     async def _flush_later(self):
         await asyncio.sleep(COALESCE_S)
@@ -313,30 +617,61 @@ class Plugin:
 
     async def flush(self):
         pending, self.pending = self.pending, {}
-        for ctx, delta in pending.items():
-            c = self.contexts.get(ctx)
-            if c: await self.send_korvex(command_for(c["action"], c["settings"], "rotate", delta))
+        for key, (kind, val) in pending.items():
+            if kind == "set":
+                await self.send_korvex(volume_command(key, "set", val, self.proto))
+            elif val:
+                await self.send_korvex(volume_command(key, "up" if val > 0 else "down",
+                                                      abs(val), self.proto))
 
     # ---------------- Pintar (solo si cambia) ----------------
     async def paint_all(self, force: bool = False):
-        for ctx in list(self.contexts): await self.paint(ctx, force)
+        view = self.view()
+        for ctx in list(self.contexts): await self.paint(ctx, force, view)
 
-    async def paint(self, ctx, force: bool = False):
+    async def paint(self, ctx, force: bool = False, view=None):
         c = self.contexts.get(ctx)
         if c is None or self.ws is None: return
-        if not force and time.monotonic() < self.hold.get(ctx, 0.0): return
-        r = render(c["action"], c["settings"], self.state, self.lang)
-        if self.sent.get(ctx) == r: return
+        r = render(c["action"], c["settings"], self.view() if view is None else view, self.lang)
+        if not force and self.sent.get(ctx) == r: return
         old, self.sent[ctx] = self.sent.get(ctx), r
         if old is None or old["state"] != r["state"]:
             await self.ws.send({"event": "setState", "context": ctx, "payload": {"state": r["state"]}})
         if c["encoder"]:
-            await self.ws.send({"event": "setFeedback", "context": ctx, "payload": {
-                "title": r["title"], "value": r["value"], "indicator": {"value": r["indicator"]}}})
-        else:
-            title = r["title"] + (f"\n{r['value']}" if r["value"] else "")
+            await self.ws.send({"event": "setFeedback", "context": ctx,
+                                "payload": self.feedback(c["action"], r)})
+            return
+        title = r["title"] + (f"\n{r['value']}" if r["value"] else "")
+        if old is None or (old["title"], old["value"]) != (r["title"], r["value"]):
             await self.ws.send({"event": "setTitle", "context": ctx,
                                 "payload": {"title": title, "target": 0}})
+        if old is None or (old["level"], old["muted"]) != (r["level"], r["muted"]):
+            img = None
+            if r["level"] is not None:
+                img = self.images.get(self.key_icon(c["action"], r), r["level"], r["muted"])
+            await self.ws.send({"event": "setImage", "context": ctx,
+                                "payload": {"image": img or "", "target": 0}})
+
+    @staticmethod
+    def key_icon(action: str, r: dict) -> str:
+        base = {ACTION_CHANNEL: "channel", ACTION_MIC: "mic", ACTION_SECOND: "second"}[action]
+        return f"{base}_muted_key" if r["state"] == 1 else f"{base}_key"
+
+    @staticmethod
+    def feedback(action: str, r: dict) -> dict:
+        """Pantalla de una rueda (diseño $B1: título, icono, valor y barra)."""
+        base = {ACTION_CHANNEL: "channel", ACTION_MIC: "mic", ACTION_SECOND: "second"}.get(action, "channel")
+        dim = r["state"] == 1
+        # En la rueda el valor va grande (24 px en 108 px): «Silenciado» no cabe.
+        # Muteado -> «Mute»; otro texto largo («KORVEX cerrado») -> al título.
+        title, value = r["title"], r["value"]
+        if r["muted"] and action != ACTION_SECOND and not value.endswith("%"): value = "Mute"
+        elif len(value) > DIAL_VALUE_MAX: title, value = value, ""
+        return {"title": title,
+                "icon": f"icons/dial_{base}{'_muted' if dim else ''}.png",
+                "value": {"value": value, "color": "#E54D4D" if r["muted"] else "#ECECF1"},
+                "indicator": {"value": max(0, min(100, int(r["indicator"] or 0))),
+                              "bar_fill_c": "#6B6B7A" if r["muted"] else "#5E6AD2"}}
 
     # ---------------- KORVEX ----------------
     async def send_korvex(self, cmd: str):
@@ -350,7 +685,8 @@ class Plugin:
         wait = 1.0
         while True:
             try:
-                reader, self.kw = await asyncio.open_unix_connection(self.korvex_path)
+                reader, self.kw = await asyncio.open_unix_connection(self.korvex_path,
+                                                                     limit=MAX_STATE_LINE)
                 self.kw.write(b"subscribe\n"); await self.kw.drain()
                 wait = 1.0
                 while True:
@@ -359,17 +695,22 @@ class Plugin:
                     if line.startswith(b"state "):
                         try: st = json.loads(line[6:])
                         except ValueError: continue
-                        if isinstance(st, dict) and "channels" in st:
+                        if isinstance(st, dict) and isinstance(st.get("channels"), list) \
+                                and isinstance(st.get("mic"), dict):
                             self.state = st
-                            await self.paint_all()     # (lo recién tocado espera: ver _touch)
-            except (OSError, ConnectionError, asyncio.IncompleteReadError):
-                pass
+                            self.settle()
+                            await self.paint_all()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:          # socket cerrado, línea enorme, estado raro…
+                if not isinstance(e, (OSError, ConnectionError, asyncio.IncompleteReadError)):
+                    log(f"KORVEX: {e!r}")
             if self.kw is not None:
                 try: self.kw.close()
                 except Exception: pass
             self.kw = None
             if self.state is not None:
-                self.state = None; self.hold.clear()
+                self.state = None; self.local.clear(); self.pending.clear()
                 await self.paint_all()              # «KORVEX cerrado»
             await asyncio.sleep(wait)
             wait = min(RECONNECT_MAX_S, wait * 2)
