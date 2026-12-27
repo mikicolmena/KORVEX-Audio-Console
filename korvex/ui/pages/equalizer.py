@@ -18,8 +18,8 @@ from korvex.audio.filters import (
 from korvex.audio import spectrum
 from korvex.i18n import N_, tr
 from korvex.prefs import load_ui_prefs, save_ui_prefs
-from korvex.ui.style import ACCENT, BORDER, TEXT_MUTED
-from korvex.ui.widgets import LabeledSlider, no_wheel
+from korvex.ui.style import ACCENT, BORDER, TEXT_MUTED, TRANSPARENT
+from korvex.ui.widgets import LabeledSlider, no_wheel, fit_margins
 
 MIC = "__mic__"          # clave de la pista del micrófono en el selector
 
@@ -189,7 +189,7 @@ class BandSlider(QWidget):
     def __init__(self, freq: float, hint: str):
         super().__init__()
         self._last_user = 0.0
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(TRANSPARENT)
         l = QVBoxLayout(self); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(6)
         self.value_lbl = QLabel("0"); self.value_lbl.setObjectName("EqBandValue")
         self.value_lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -260,9 +260,11 @@ class EqualizerPage(QWidget):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Si la ventana es más estrecha que el contenido, barra en vez de cortarlo
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(18)
+        fit_margins(scroll, l)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
         t = QLabel(tr("Ecualizador")); t.setObjectName("PageTitle"); l.addWidget(t)
         s = QLabel(tr("Elige una pista y ajusta cómo suena. El modo simple tiene tres mandos; "
@@ -277,9 +279,9 @@ class EqualizerPage(QWidget):
         row = QHBoxLayout(); row.setSpacing(12)
         lt = QLabel(tr("Pista")); lt.setObjectName("SettingLabel")
         self.track = no_wheel(QComboBox()); self.track.setFixedHeight(38)
-        self.track.setMinimumWidth(240)
+        self.track.setMinimumWidth(140)
         self.track.activated.connect(self._on_track)
-        row.addWidget(lt); row.addWidget(self.track); row.addSpacing(18)
+        row.addWidget(lt); row.addWidget(self.track); row.addSpacing(8)
         self.btn_simple = QPushButton(tr("Simple")); self.btn_pro = QPushButton(tr("Profesional"))
         self.modes = QButtonGroup(self); self.modes.setExclusive(True)
         for i, b in enumerate((self.btn_simple, self.btn_pro)):
@@ -309,7 +311,7 @@ class EqualizerPage(QWidget):
         # ---- Estilo + restablecer ----
         prow = QHBoxLayout(); prow.setSpacing(12)
         lp = QLabel(tr("Estilo")); lp.setObjectName("SettingHint")
-        self.presets = no_wheel(QComboBox()); self.presets.setMinimumWidth(240)
+        self.presets = no_wheel(QComboBox()); self.presets.setMinimumWidth(170)
         self.presets.activated.connect(self._on_preset)
         # Analizador (desactivado de fábrica, como todo lo opcional)
         self.chk_analyzer = QCheckBox(tr("Ver el sonido en vivo"))
@@ -336,7 +338,7 @@ class EqualizerPage(QWidget):
         cl.addLayout(prow)
 
         # ---- Mandos ----
-        self.stack = QStackedWidget(); self.stack.setStyleSheet("background: transparent;")
+        self.stack = QStackedWidget(); self.stack.setStyleSheet(TRANSPARENT)
         simple = QWidget(); sl = QVBoxLayout(simple); sl.setContentsMargins(0, 4, 0, 0)
         sl.setSpacing(4)
         self.simple: List[LabeledSlider] = []

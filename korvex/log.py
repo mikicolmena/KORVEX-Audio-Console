@@ -62,6 +62,29 @@ def log(tag: str, msg: str):
             pass
 
 
+LIMIT_PER_MIN = 30
+_limited: dict = {}                # tag -> [tokens, último, omitidos]
+_limited_lock = threading.Lock()
+
+
+def log_limited(tag: str, msg: str):
+    """Igual que log(), pero como mucho ~30 líneas por minuto de cada tag.
+    Para lo que puede llegar en ráfaga desde fuera (órdenes de --action o de
+    un script): sin esto, un script desbocado llenaba el registro y se perdía
+    lo útil. Al volver a escribir, dice cuántas se omitieron."""
+    now = time.monotonic()
+    with _limited_lock:
+        st = _limited.setdefault(tag, [float(LIMIT_PER_MIN), now, 0])
+        st[0] = min(float(LIMIT_PER_MIN), st[0] + (now - st[1]) * LIMIT_PER_MIN / 60.0)
+        st[1] = now
+        if st[0] < 1.0:
+            st[2] += 1; return
+        st[0] -= 1.0
+        skipped, st[2] = st[2], 0
+    if skipped: msg += f"  (y {skipped} parecidas omitidas)"
+    log(tag, msg)
+
+
 LOG_ONCE_MAX = 1000
 _logged_once: "OrderedDict[str, None]" = OrderedDict()
 _once_lock = threading.Lock()

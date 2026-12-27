@@ -518,3 +518,104 @@ def test_pages_only_update_when_visible(qapp):
     assert len(calls) == 2                               # sin estado nuevo: nada
     w._on_state_for_pages(100)
     assert calls[-2:] == [("a", 100), ("b", 100)]
+
+
+# =============================================================================
+# Ráfagas sin fin: ni se salta el límite ni se atasca el motor
+# =============================================================================
+def test_server_global_limit_many_connections(qapp, server):
+    """Abrir una conexión nueva por cada ráfaga no se salta el límite: entre
+    todas, como mucho la ráfaga global y su ritmo."""
+    t0 = time.monotonic()
+    blob = b"".join(b"action up:Gaming:1\n" for _ in range(200))
+    for _ in range(40):                           # 40 x 200 = 8000 órdenes
+        client(server.path, blob).close()
+        qapp.processEvents()
+    pump(qapp, lambda: False, timeout=0.5)
+    took = time.monotonic() - t0
+    got = len(server.calls["action"])
+    assert got <= server.GLOBAL_BURST + server.GLOBAL_RATE * took + 5, (got, took)
+    assert got >= 200                            # lo normal sí pasa
+
+
+def test_window_caps_engine_queue(qapp):
+    """Si el motor no da abasto, la ventana no le encola más de MAX_INFLIGHT
+    órdenes: el resto se descarta y el volumen espera en el lote."""
+    w = FakeWindow()
+    done = []
+    w.action_ack_requested = type("S", (), {"emit": staticmethod(lambda: done.append(1))})()
+    for _ in range(500):
+        w.handle_action("duck")
+    assert len(w.sent) == w.MAX_INFLIGHT == w._inflight
+    w.handle_action("up:Gaming:5"); w._flush_volume_batch()
+    assert len(w.sent) == w.MAX_INFLIGHT              # el volumen espera…
+    assert w._volume_batch.take() == [(("ch", "Gaming"), "up", 5)]   # …sin perderse
+    w.handle_action("up:Gaming:5")
+    for _ in range(w.MAX_INFLIGHT): w._on_action_done()   # el motor se pone al día
+    w._flush_volume_batch()
+    assert w.sent[-1] == ("ch", "up", "Gaming", 5) and w._inflight == 1
+
+
+def test_worker_skips_queue_when_stopping(worker):
+    """Al cerrar, lo que quede en cola no se ejecuta (stop llega enseguida)."""
+    ran = []
+    worker._mic_step = lambda *a, **k: ran.append("mic")
+    worker._try_lock = lambda *a, **k: ran.append("lock") or False
+    worker.stop_pending = True
+    worker.global_action("mic:up")
+    worker.channel_action("mute", "*")
+    worker.toggle_mic_mute()
+    assert ran == []
+    worker.stop_pending = False
+    worker.global_action("mic:up")
+    assert ran == ["mic"]
+
+
+def test_plugin_cleans_odd_state_and_settings():
+    """Estado de KORVEX o ajustes de OpenDeck con tipos raros: se limpian y
+    el pintado nunca revienta (antes una tecla rara cortaba la conexión con
+    KORVEX en bucle y dejaba sin pintar a las demás)."""
+    p = load_plugin()
+    raw = {"channels": [{"id": "korvex_ch_g", "name": "Gaming", "volume": "x", "mute": "si"},
+                        {"id": 5, "name": "Mal"}, "basura", None,
+                        {"id": "korvex_ch_m", "name": 7}],
+           "mic": {"volume": float("nan"), "mute": None},
+           "second": "no es un dict", "outputs": [{"id": 1}, {"id": "a", "name": "A"}],
+           "output_id": 3}
+    st = p.clean_state(raw)
+    assert [c["id"] for c in st["channels"]] == ["korvex_ch_g"]
+    assert st["channels"][0]["volume"] == 0 and st["channels"][0]["mute"] is True
+    assert st["mic"]["volume"] is None and st["second"] == {} and st["output_id"] == ""
+    assert st["outputs"] == [{"id": "a", "name": "A"}]
+    assert p.clean_state({"channels": "x", "mic": {}}) is None
+    s = p.clean_settings({"channel": 1e300, "name": {}, "step": float("inf"), "command": ["x"]})
+    assert s == {"step": float("inf")} and p.step_of(s) == 2
+    for action in p.VOLUME_ACTIONS + (p.ACTION_COMMAND,):
+        r = p.render(action, s, st, "es")
+        if action in p.VOLUME_ACTIONS: p.Plugin.feedback(action, r)
+
+
+def test_plugin_bad_context_does_not_break_others():
+    """Si pintar una tecla falla, las demás se pintan igual."""
+    p = load_plugin()
+    sent = []
+
+    class WS:
+        async def send(self, m): sent.append(m)
+    plugin = p.Plugin(1, "u", "registerPlugin", {}, korvex_abstract=None, korvex_path="/no")
+    plugin.ws = WS()
+    plugin.state = p.clean_state({"channels": [{"id": "korvex_ch_g", "name": "Gaming",
+                                               "volume": 40, "mute": False}], "mic": {}})
+    plugin.contexts = {"bad": {"action": p.ACTION_CHANNEL, "settings": {"channel": "korvex_ch_g"},
+                               "encoder": True},
+                       "good": {"action": p.ACTION_CHANNEL, "settings": {"channel": "korvex_ch_g"},
+                                "encoder": False}}
+    real = p.render
+    p.render = lambda a, s, st, lang="es", _r=real: (_ for _ in ()).throw(RuntimeError("x")) \
+        if s is plugin.contexts["bad"]["settings"] else _r(a, s, st, lang)
+    try:
+        asyncio.run(plugin.paint_all())
+    finally:
+        p.render = real
+    assert {m["context"] for m in sent} == {"good"}
+    assert plugin.contexts["bad"]["bad"] is True

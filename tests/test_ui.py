@@ -144,3 +144,59 @@ def test_channels_reorder_with_keyboard(worker):
     assert len(sent) == 1                     # no pasa por delante de System
     assert ch.strips["korvex_ch_system"].fader.accessibleDescription() == ""
     assert "Alt" in ch.strips["korvex_ch_juegos"].fader.accessibleDescription()
+
+
+def test_no_bare_transparent_stylesheets():
+    """Una hoja «background: transparent;» sin selector se hereda a la lista
+    de los desplegables (una ventana aparte) y salía blanca e ilegible: los
+    contenedores usan style.TRANSPARENT, que les devuelve su fondo."""
+    import pathlib, re
+    from korvex.ui.style import PANEL_LIGHT, TRANSPARENT
+    assert "QComboBox QAbstractItemView" in TRANSPARENT and PANEL_LIGHT in TRANSPARENT
+    root = pathlib.Path(__file__).resolve().parent.parent / "korvex" / "ui"
+    bare = re.compile(r'setStyleSheet\(\s*f?"[^"{]*background[^"{]*"\s*\)')
+    found = [f"{p.name}: {m.group(0)}" for p in root.rglob("*.py")
+             for m in bare.finditer(p.read_text(encoding="utf-8"))
+             if "{" not in m.group(0)]
+    assert not found, found
+
+
+def test_combo_popup_has_background(qapp):
+    """La lista de un desplegable dentro de un contenedor transparente tiene fondo."""
+    from PyQt6.QtWidgets import QComboBox, QVBoxLayout, QWidget
+    from korvex.ui.style import PANEL_LIGHT, STYLESHEET, TRANSPARENT
+    qapp.setStyleSheet(STYLESHEET)
+    box = QWidget(); box.setStyleSheet(TRANSPARENT)
+    combo = QComboBox(); combo.addItems(["Uno", "Dos"]); QVBoxLayout(box).addWidget(combo)
+    box.show(); combo.showPopup(); qapp.processEvents()
+    view = combo.view()
+    img = view.viewport().grab().toImage()
+    c = img.pixelColor(img.width() - 3, img.height() - 3)
+    assert c.name().lower() == PANEL_LIGHT.lower(), c.name()
+    combo.hidePopup(); box.close()
+
+
+def test_pages_fit_minimum_window(worker):
+    """A la ventana mínima (900 px) ninguna página se corta por la derecha y
+    en Aplicaciones se sigue viendo el nombre de cada app."""
+    from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget, QHBoxLayout
+    from korvex.ui.pages.apps import AppsPage
+    from korvex.ui.pages.equalizer import EqualizerPage
+    from korvex.ui.pages.mic import MicPage
+    from korvex.ui.pages.output import OutputPage
+    from korvex.ui.pages.settings import SettingsPage
+    from korvex.ui.style import STYLESHEET
+    app = QApplication.instance(); app.setStyleSheet(STYLESHEET)
+    st = sample_state()
+    for page in (EqualizerPage(), MicPage(), OutputPage(worker), SettingsPage(True, 80, True),
+                 AppsPage(worker)):
+        host = QWidget(); h = QHBoxLayout(host); h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(page); host.resize(660, 560); host.show()   # 900 - barra lateral
+        page.on_state_updated(st)
+        for _ in range(5): app.processEvents()
+        for sa in page.findChildren(QScrollArea):
+            if sa.widget() is not None and sa.isVisible():
+                assert sa.widget().width() <= sa.viewport().width() + 1, type(page).__name__
+        if isinstance(page, AppsPage):
+            assert page.table.columnWidth(page.table.COL_NAME) >= 150
+        host.close()

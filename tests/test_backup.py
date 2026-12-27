@@ -52,3 +52,20 @@ def test_unknown_ui_keys_are_ignored(tmp_path):
     backup.apply_backup(data)
     raw = json.load(open(_ui_prefs_path()))
     assert "malicioso" not in raw and raw["tray_icon"] is True
+
+
+def test_read_backup_rejects_odd_values(tmp_path):
+    """Copias editadas o dañadas: mensaje para el usuario, nunca una excepción rara."""
+    import json
+    import pytest
+    from korvex import backup
+    base = {"format": "korvex-backup", "config": {}, "ui": {}}
+    for version in ([1], "x", {"a": 1}):
+        p = tmp_path / "b.json"; p.write_text(json.dumps(dict(base, format_version=version)))
+        with pytest.raises(ValueError):
+            backup.read_backup(str(p))
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps(dict(base, config={"channels": [{"name": 5}, "x", None, {"name": "Ok"}],
+                                               "assignments": ["no", "es", "dict"]})))
+    text = backup.describe(backup.read_backup(str(p)))
+    assert "Ok" in text and "0" in text

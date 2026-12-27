@@ -10,7 +10,7 @@ from korvex.actions import STEP
 from korvex.audio.filters import EQ_MODES, active_eq, clean_eq, clean_eq_pro, clean_eq_mode
 from korvex.audio.util import generate_sink_name, is_index_error, sanitize_channel_name
 from korvex.i18n import tr
-from korvex.log import log
+from korvex.log import log, log_limited
 
 
 class ChannelsMixin:
@@ -171,6 +171,7 @@ class ChannelsMixin:
         """Atajos, --action y bandeja: "mute", "up", "down", "set" (con `value`
         0-100; en up/down, `value` > 0 es el paso), "eq" o "night" sobre un canal (por nombre visible o sink); canal "*" +
         "mute" = mutear/desmutear todos. Avisa del resultado (action_feedback)."""
+        if self.stop_pending: return
         sinks = list(self._channel_volumes)
         if channel == "*" and action == "mute":
             targets = sinks
@@ -179,7 +180,7 @@ class ChannelsMixin:
                 [sn for sn, d in self._channel_descriptions().items()
                  if d.lower() == (channel or "").lower()]
         if not targets:
-            log("ACTION", f"canal desconocido: {channel!r}"); return
+            log_limited("ACTION", f"canal desconocido: {channel!r}"); return
         names = self._channel_descriptions()
         sn = targets[0]
         if action == "eq":
@@ -204,7 +205,7 @@ class ChannelsMixin:
                 new_vol = cur + (step if action == "up" else -step)
             self.set_volume(sn, new_vol)
         else:
-            log("ACTION", f"acción desconocida: {action!r}"); return
+            log_limited("ACTION", f"acción desconocida: {action!r}"); return
         self.action_feedback.emit({"kind": "channel", "name": names.get(sn, sn),
                                    "volume": self._channel_volumes.get(sn, 100),
                                    "mute": bool(self._channel_mutes.get(sn, False))})

@@ -63,7 +63,11 @@ def read_backup(path: str) -> dict:
         raise
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ValueError(tr("El archivo no es una copia de seguridad de KORVEX."))
-    if int(data.get("format_version") or 0) > FORMAT_VERSION:
+    try: version = int(data.get("format_version") or 0)
+    except (TypeError, ValueError, OverflowError): version = -1
+    if version < 0:
+        raise ValueError(tr("La copia está incompleta o dañada."))
+    if version > FORMAT_VERSION:
         raise ValueError(tr("La copia es de una versión más nueva de KORVEX. Actualiza primero."))
     if not isinstance(data.get("config"), dict) or not isinstance(data.get("ui"), dict):
         raise ValueError(tr("La copia está incompleta o dañada."))
@@ -74,9 +78,10 @@ def read_backup(path: str) -> dict:
 
 def describe(data: dict) -> str:
     """Resumen para pedir confirmación antes de importar."""
-    chans = [c.get("name") for c in data["config"].get("channels", [])
-             if isinstance(c, dict) and c.get("name")]
-    n_apps = len(data["config"].get("assignments") or {})
+    chans = [c["name"] for c in data["config"].get("channels", [])
+             if isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"]]
+    apps = data["config"].get("assignments")
+    n_apps = len(apps) if isinstance(apps, dict) else 0
     return tr("Copia del {date} (KORVEX {version}).\nCanales: {channels}.\n"
               "Apps con canal asignado: {apps}.",
               date=data.get("created", "?"), version=data.get("app_version", "?"),

@@ -233,7 +233,16 @@ siendo «mostrar la ventana», así que las versiones anteriores de
   vúmetros) y lo manda **solo si cambió**, como mucho 4 veces por segundo.
 - Límites: 32 conexiones, líneas de 4 KB, 1 MB pendiente de escribir por
   cliente (el que no lee se cierra) y 100 órdenes/s por conexión (ráfagas
-  de 200; lo que sobra se descarta).
+  de 200; lo que sobra se descarta). Y entre todas, 300/s (ráfagas de
+  1000): abrir una conexión por ráfaga ya no se salta el límite.
+- `MainWindow` no deja más de `MAX_INFLIGHT` (48) órdenes en la cola del
+  motor: cada una va seguida de `ack_action`, que avisa (`action_done`)
+  cuando el motor llega a ella. Con la cola llena, lo que no es volumen se
+  descarta y el volumen espera en su lote. Al cerrar, `stop_pending` hace
+  que el motor se salte lo que quede y `stop()` llegue enseguida.
+- Lo que llega de fuera y se registra (órdenes no válidas…) va por
+  `log_limited`: unas 30 líneas por minuto, para que un script desbocado no
+  se coma el registro.
 - `MainWindow.handle_action` junta las órdenes de volumen que llegan
   seguidas (`actions.VolumeBatch`, cada 30 ms): el motor recibe una por
   canal aunque lleguen cientos (teclas que se repiten, macros, ruedas).

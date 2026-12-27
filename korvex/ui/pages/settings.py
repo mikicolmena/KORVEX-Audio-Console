@@ -20,8 +20,8 @@ from korvex.meta import APP_COPYRIGHT, APP_NAME, APP_REPO_URL, APP_VERSION, LICE
 from korvex.prefs import load_ui_prefs, save_ui_prefs
 from korvex.shortcuts import GlobalShortcuts
 from korvex.ui.branding import app_icon
-from korvex.ui.style import BORDER, PANEL_BG, TEXT_MAIN
-from korvex.ui.widgets import LabeledSlider, no_wheel
+from korvex.ui.style import BORDER, PANEL_BG, TEXT_MAIN, TRANSPARENT
+from korvex.ui.widgets import LabeledSlider, no_wheel, fit_margins
 
 
 class SettingsPage(QWidget):
@@ -47,9 +47,11 @@ class SettingsPage(QWidget):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Si la ventana es más estrecha que el contenido, barra en vez de cortarlo
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
+        fit_margins(scroll, l)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
         t = QLabel(tr("Ajustes")); t.setObjectName("PageTitle"); l.addWidget(t)
         card = QFrame(); card.setObjectName("ChannelStrip")
@@ -136,7 +138,7 @@ class SettingsPage(QWidget):
         self.chk_duck = QCheckBox(tr("Activar ducking"))
         self.chk_duck.toggled.connect(lambda on: self._emit_duck(enabled=on))
         cl.addWidget(self.chk_duck)
-        self.duck_box = QWidget(); self.duck_box.setStyleSheet("background: transparent;")
+        self.duck_box = QWidget(); self.duck_box.setStyleSheet(TRANSPARENT)
         dl = QVBoxLayout(self.duck_box); dl.setContentsMargins(0, 4, 0, 0); dl.setSpacing(10)
         row = QHBoxLayout(); row.setSpacing(12)
         lt = QLabel(tr("Cuando suene")); lt.setObjectName("SettingHint")

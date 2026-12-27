@@ -13,7 +13,7 @@ from korvex.actions import VolumeBatch, global_spec, parse_action
 from korvex.i18n import tr
 
 from korvex.audio.worker import AudioWorker
-from korvex.log import log
+from korvex.log import log, log_once, log_limited
 from korvex.meta import APP_NAME
 from korvex.prefs import load_ui_prefs, save_ui_prefs
 from korvex.shortcuts import GlobalShortcuts
@@ -36,6 +36,7 @@ class MainWindow(QMainWindow):
     channel_action_requested = pyqtSignal(str, str, int)    # (acción, canal, valor o -1)
     mic_mute_requested = pyqtSignal()
     global_action_requested = pyqtSignal(str)               # "mic:up", "limiter"…
+    action_ack_requested = pyqtSignal()                     # va detrás de cada orden
 
     def __init__(self):
         super().__init__()
@@ -142,6 +143,8 @@ class MainWindow(QMainWindow):
         self.channel_action_requested.connect(self.worker.channel_action)
         self.mic_mute_requested.connect(self.worker.toggle_mic_mute)
         self.global_action_requested.connect(self.worker.global_action)
+        self.action_ack_requested.connect(self.worker.ack_action)
+        self.worker.action_done.connect(self._on_action_done)
         self.worker.action_feedback.connect(self._on_action_feedback)
         self.worker.state_updated.connect(self.tray.update_state)
         self.worker.peaks_updated.connect(self.channels_page.on_peaks_updated)
@@ -198,7 +201,7 @@ class MainWindow(QMainWindow):
         """Ver korvex.actions para la lista de órdenes."""
         act = parse_action(spec)
         if act is None:
-            log("ACTION", f"acción no válida: {spec!r}"); return
+            log_limited("ACTION", f"acción no válida: {spec!r}"); return
         # Volumen: se junta con los que lleguen enseguida
         if act.kind in ("up", "down", "set"):
             self._batch(("ch", act.channel), act.kind, act.value); return
@@ -215,16 +218,35 @@ class MainWindow(QMainWindow):
             else:
                 self.show_from_tray()
         elif act.kind == "mic_mute":
-            self.mic_mute_requested.emit()
+            self._send(self.mic_mute_requested)
         elif act.kind == "global":
-            self.global_action_requested.emit(global_spec(act))
+            self._send(self.global_action_requested, global_spec(act))
         elif act.kind == "output":
-            self.global_action_requested.emit(f"output:{act.channel}")
+            self._send(self.global_action_requested, f"output:{act.channel}")
         else:
-            self.channel_action_requested.emit(act.kind, act.channel,
-                                               -1 if act.value is None else act.value)
+            self._send(self.channel_action_requested, act.kind, act.channel,
+                       -1 if act.value is None else act.value)
 
     VOLUME_BATCH_MS = 30
+    # Órdenes en la cola del motor de audio. Una ráfaga sin fin (un script
+    # desbocado, mil conexiones) antes se encolaba entera: el motor tardaba
+    # horas en digerirla, la memoria subía cientos de MB y al cerrar no
+    # llegaba a recoger el audio. Ahora, con la cola llena, lo que no es
+    # volumen se descarta y el volumen espera (se sigue juntando en el lote).
+    MAX_INFLIGHT = 48
+    _inflight = 0
+
+    def _send(self, signal, *args) -> bool:
+        if self._inflight >= self.MAX_INFLIGHT:
+            log_once("ACTION", "el motor de audio va saturado: se descartan órdenes")
+            return False
+        self._inflight += 1
+        signal.emit(*args)
+        self.action_ack_requested.emit()
+        return True
+
+    def _on_action_done(self):
+        self._inflight = max(0, self._inflight - 1)
 
     def _batch(self, target, op: str, value):
         self._volume_batch.add(target, op, value)
@@ -232,11 +254,17 @@ class MainWindow(QMainWindow):
 
     def _flush_volume_batch(self):
         self._batch_timer.stop()
+        if self._inflight >= self.MAX_INFLIGHT:
+            # Motor saturado: el lote espera (y sigue juntando) en vez de encolarse
+            self._batch_timer.start(); return
         for target, op, value in self._volume_batch.take():
             if target[0] == "ch":
+                self._inflight += 1
                 self.channel_action_requested.emit(op, target[1], value)
             else:                                   # ("mic",) / ("second",)
+                self._inflight += 1
                 self.global_action_requested.emit(f"{target[0]}:{op}:{value}")
+            self.action_ack_requested.emit()
 
     def _on_action_feedback(self, info: dict):
         """Aviso en pantalla tras un atajo (solo si está activado en Ajustes)."""
@@ -448,6 +476,7 @@ class MainWindow(QMainWindow):
             # el hilo ANTES de que stop() llegara a ejecutarse si en ese momento
             # el worker estaba en mitad de un sondeo: el audio se quedaba en los
             # canales virtuales.
+            self.worker.stop_pending = True    # lo que quede en cola se salta
             self.shutdown_requested.emit()
             # Margen amplio: con muchas apps abiertas devolverlas a la salida
             # real lleva su tiempo, y salir con el hilo vivo aborta el proceso.

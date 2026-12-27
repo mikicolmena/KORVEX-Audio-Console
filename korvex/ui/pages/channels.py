@@ -14,7 +14,7 @@ from korvex.audio.filters import PRO_FREQS, eq_is_flat
 from korvex.audio.models import ChannelInfo
 from korvex.i18n import tr
 from korvex.ui.dialogs import AddChannelDialog, DeleteConfirmDialog
-from korvex.ui.style import BORDER, STRIP_HEADER_H, STRIP_MAX_W, STRIP_MIN_H, STRIP_MIN_W
+from korvex.ui.style import BORDER, STRIP_HEADER_H, STRIP_MAX_W, STRIP_MIN_H, STRIP_MIN_W, TRANSPARENT
 from korvex.ui.widgets import PeakMeter
 
 
@@ -67,7 +67,7 @@ class ChannelStrip(QFrame):
         root = QVBoxLayout(self); root.setContentsMargins(12, 14, 12, 14); root.setSpacing(8)
         header_wrap = QWidget()
         header_wrap.setFixedHeight(STRIP_HEADER_H)
-        header_wrap.setStyleSheet("background: transparent;")
+        header_wrap.setStyleSheet(TRANSPARENT)
         header = QHBoxLayout(header_wrap)
         header.setContentsMargins(0, 0, 0, 0); header.setSpacing(4)
 

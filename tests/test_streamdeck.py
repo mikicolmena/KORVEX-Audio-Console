@@ -77,6 +77,8 @@ class FakeWindow:
     from korvex.ui.main_window import MainWindow as _MW
     VOLUME_BATCH_MS = 30
     handle_action, _batch, _flush_volume_batch = _MW.handle_action, _MW._batch, _MW._flush_volume_batch
+    _send, _on_action_done, MAX_INFLIGHT, _inflight = (_MW._send, _MW._on_action_done,
+                                                      _MW.MAX_INFLIGHT, 0)
 
     def __init__(self):
         from PyQt6.QtCore import QTimer
@@ -87,6 +89,9 @@ class FakeWindow:
         self.global_action_requested = sig("g")
         self.channel_action_requested = sig("ch")
         self.mic_mute_requested = sig("micmute")
+        # El motor «atiende» al momento: cada orden queda hecha al enviarse
+        self.action_ack_requested = type("S", (), {"emit": staticmethod(
+            lambda: self._on_action_done())})()
         self._volume_batch = VolumeBatch()
         self._batch_timer = QTimer(); self._batch_timer.setSingleShot(True)
         self._batch_timer.setInterval(self.VOLUME_BATCH_MS)

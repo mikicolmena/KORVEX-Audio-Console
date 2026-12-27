@@ -104,7 +104,8 @@ QComboBox {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border
 QComboBox:hover {{ border-color: {ACCENT}; }}
 QComboBox::drop-down {{ border: none; width: 22px; background: transparent; }}
 QComboBox::down-arrow {{ image: none; width: 0; height: 0; border-style: solid; border-width: 5px 5px 0 5px; border-color: {TEXT_MUTED} transparent transparent transparent; margin-right: 6px; }}
-QComboBox QAbstractItemView {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 6px; selection-background-color: {ACCENT}; color: {TEXT_MAIN}; outline: none; padding: 4px; }}
+QComboBox QAbstractItemView {{ background-color: {PANEL_LIGHT}; border: 1px solid {BORDER}; border-radius: 0; selection-background-color: {ACCENT}; color: {TEXT_MAIN}; outline: none; padding: 4px; }}
+QComboBoxPrivateContainer {{ background-color: {PANEL_LIGHT}; border: none; }}
 
 QCheckBox {{ color: {TEXT_MAIN}; font-size: 10pt; spacing: 10px; padding: 4px; background: transparent; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {BORDER_HOVER}; background: {PANEL_BG}; }}
@@ -130,6 +131,16 @@ QLabel#DangerWarn {{ color: {DANGER}; font-size: 10pt; font-weight: 600; }}
 QLabel#SettingLabel {{ color: {TEXT_MAIN}; font-size: 11pt; font-weight: 600; }}
 QLabel#SettingHint {{ color: {TEXT_MUTED}; font-size: 9.5pt; }}
 """
+
+# Contenedor sin fondo propio (dentro de una tarjeta). OJO: una hoja sin
+# selector («background: transparent;») se hereda a TODOS los descendientes,
+# también a la lista que abre un desplegable o a un menú, que son ventanas
+# aparte: salían sin fondo (blancas) con el texto claro encima, ilegibles.
+# Aquí se les devuelve su fondo.
+TRANSPARENT = ("QWidget { background: transparent; } "
+               f"QComboBox QAbstractItemView, QComboBoxPrivateContainer, QMenu "
+               f"{{ background-color: {PANEL_LIGHT}; }}")
+
 
 def combo_arrow_stylesheet() -> str:
     """Flecha de los desplegables. El truco CSS de bordes (width:0 + bordes

@@ -8,7 +8,7 @@ from PyQt6.QtCore import pyqtSlot
 from korvex.actions import STEP
 from korvex.audio.filters import dynamics_available, eq_is_flat, noise_gate_available
 from korvex.i18n import tr
-from korvex.log import log
+from korvex.log import log, log_limited
 
 
 class ActionsMixin:
@@ -47,6 +47,7 @@ class ActionsMixin:
         """mic:up, mic:down, mic:set:N, mic:noise, mic:comp, mic:eq, mic:monitor,
         limiter, duck, output:next, output:<salida>, second:toggle, second:up,
         second:down, second:set:N (ver korvex.actions)."""
+        if self.stop_pending: return
         try:
             # "mic:up:2" / "mic:set:80": con su paso o su volumen
             parts = cmd.split(":")
@@ -58,7 +59,7 @@ class ActionsMixin:
                 if base.startswith("mic"): self._mic_step(delta)
                 else: self._second_step(delta)
             elif base in ("mic:set", "second:set"):
-                if num is None: log("ACTION", f"falta el volumen: {cmd!r}"); return
+                if num is None: log_limited("ACTION", f"falta el volumen: {cmd!r}"); return
                 vol = max(0, min(100, int(num)))
                 if base == "mic:set": self._mic_step(0, absolute=vol)
                 else: self._second_step(0, absolute=vol)
@@ -73,7 +74,7 @@ class ActionsMixin:
             elif cmd == "duck": self._duck_toggle()
             elif cmd == "output:next": self._next_output()
             elif cmd.startswith("output:") and len(cmd) > 7: self._pick_output(cmd[7:])
-            else: log("ACTION", f"acción desconocida: {cmd!r}")
+            else: log_limited("ACTION", f"acción desconocida: {cmd!r}")
         except Exception as e:
             log("ERROR", f"global_action {cmd}: {e}")
 
@@ -93,7 +94,7 @@ class ActionsMixin:
                 name = self.pulse.server_info().default_source_name or ""
                 src = next((so for so in self.pulse.source_list() if so.name == name), None)
                 if src is None:
-                    log("ACTION", "no hay micrófono"); return
+                    log_limited("ACTION", "no hay micrófono"); return
                 cur = int(round(src.volume.value_flat * 100)) if src.volume else 100
                 vol = max(0, min(100, cur + delta if absolute is None else absolute))
                 n = len(src.volume.values) if src.volume and src.volume.values else 1
@@ -131,7 +132,7 @@ class ActionsMixin:
             self.set_mic({"monitor": on})
             self._say(tr("Oírte: {state}", state=self._on_off(on)), "audio-headphones")
         else:
-            log("ACTION", f"acción de micro desconocida: {what!r}")
+            log_limited("ACTION", f"acción de micro desconocida: {what!r}")
 
     def _mic_eq_active(self, cfg: dict) -> list:
         from korvex.audio.filters import active_eq

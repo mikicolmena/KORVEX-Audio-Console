@@ -29,10 +29,13 @@ class ConfigMixin:
                 log("ERROR", f"config.json ilegible ({e}). Copia en {backup}")
         # Valores sanos aunque el JSON se haya editado a mano
         vols, mutes = {}, {}
-        for sn, v in (default.get("channel_volumes") or {}).items():
+        # (si no es un objeto, se ignora: antes un «"channel_volumes": 5»
+        # editado a mano hacía que la app no arrancara)
+        raw_v, raw_m = default.get("channel_volumes"), default.get("channel_mutes")
+        for sn, v in (raw_v if isinstance(raw_v, dict) else {}).items():
             try: vols[str(sn)] = max(0, min(100, int(v)))
-            except (TypeError, ValueError): pass
-        for sn, m in (default.get("channel_mutes") or {}).items():
+            except (TypeError, ValueError, OverflowError): pass
+        for sn, m in (raw_m if isinstance(raw_m, dict) else {}).items():
             mutes[str(sn)] = bool(m)
         if not isinstance(default.get("assignments"), dict): default["assignments"] = {}
         if not isinstance(default.get("channels"), list): default["channels"] = []

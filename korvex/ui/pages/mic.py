@@ -9,7 +9,8 @@ from PyQt6.QtWidgets import (
 
 from korvex.audio.filters import NOISE_MAX, eq_is_flat
 from korvex.i18n import tr
-from korvex.ui.widgets import LabeledSlider, PeakMeter, no_wheel
+from korvex.ui.widgets import LabeledSlider, PeakMeter, no_wheel, fit_margins
+from korvex.ui.style import TRANSPARENT
 
 
 class MicPage(QWidget):
@@ -24,9 +25,11 @@ class MicPage(QWidget):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Si la ventana es más estrecha que el contenido, barra en vez de cortarlo
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
+        fit_margins(scroll, l)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
         t = QLabel(tr("Micrófono")); t.setObjectName("PageTitle"); l.addWidget(t)
         s = QLabel(tr("Tu micro con ecualizador y cambio de voz. En Discord, OBS o cualquier app "
@@ -38,7 +41,7 @@ class MicPage(QWidget):
         self.chk_enable = QCheckBox(tr("Activar KORVEX Mic"))
         self.chk_enable.toggled.connect(lambda on: self.mic_changed.emit({"enabled": on}))
         cl.addWidget(self.chk_enable)
-        self.box = QWidget(); self.box.setStyleSheet("background: transparent;")
+        self.box = QWidget(); self.box.setStyleSheet(TRANSPARENT)
         bl = QVBoxLayout(self.box); bl.setContentsMargins(0, 4, 0, 0); bl.setSpacing(10)
         self.combo = no_wheel(QComboBox()); self.combo.setFixedHeight(40)
         self.combo.activated.connect(

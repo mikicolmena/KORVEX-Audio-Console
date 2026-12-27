@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QSizePolicy, QSlider, QVBoxLayout, QWidget,
 )
 
-from korvex.ui.style import DANGER, SUCCESS
+from korvex.ui.style import DANGER, SUCCESS, TRANSPARENT
 
 
 class _WheelGuard(QObject):
@@ -27,6 +27,24 @@ class _WheelGuard(QObject):
         return False
 
 _wheel_guard: Optional[_WheelGuard] = None
+
+class _MarginFitter(QObject):
+    def __init__(self, layout, parent):
+        super().__init__(parent); self._layout = layout
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == ev.Type.Resize:
+            m = 40 if obj.width() >= 760 else 20
+            if self._layout.contentsMargins().left() != m:
+                self._layout.setContentsMargins(m, 40, m, 40)
+        return False
+
+
+def fit_margins(scroll, layout):
+    """Márgenes laterales de una página: 40 px y, en una ventana estrecha
+    (media pantalla, portátil pequeño), 20 px para que quepa sin cortarse."""
+    scroll.viewport().installEventFilter(_MarginFitter(layout, scroll))
+
 
 def no_wheel(widget):
     global _wheel_guard
@@ -88,7 +106,7 @@ class LabeledSlider(QWidget):
         if live:
             self._live_timer = QTimer(self); self._live_timer.setSingleShot(True)
             self._live_timer.setInterval(120); self._live_timer.timeout.connect(self._commit)
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(TRANSPARENT)
         row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(12)
         lbl = QLabel(label); lbl.setObjectName("SettingHint"); lbl.setFixedWidth(70)
         self.slider = no_wheel(QSlider(Qt.Orientation.Horizontal))
@@ -99,9 +117,17 @@ class LabeledSlider(QWidget):
         self.value_lbl.setFixedWidth(60)
         row.addWidget(lbl); row.addWidget(self.slider, 1); row.addWidget(self.value_lbl)
         if stretch: row.addStretch()
-        else: self.slider.setFixedWidth(340)
+        else: self.slider.setMinimumWidth(160)     # 340 si cabe (sizeHint), menos si no
+        self._wide = not stretch
         self.slider.valueChanged.connect(self._on_changed)
         self.slider.sliderReleased.connect(self._commit)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        if self._wide:      # como el antiguo ancho fijo de 340 px, si hay sitio
+            hint.setWidth(hint.width() + 340 - max(self.slider.sizeHint().width(),
+                                                     self.slider.minimumWidth()))
+        return hint
 
     def _fmt(self, v: int) -> str:
         n = v * self._step
@@ -144,7 +170,7 @@ class AppVolumeWidget(QWidget):
         self._emit_timer = QTimer(self); self._emit_timer.setSingleShot(True)
         self._emit_timer.setInterval(30); self._emit_timer.timeout.connect(self._flush)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(TRANSPARENT)
         row = QHBoxLayout(self); row.setContentsMargins(8, 0, 4, 0); row.setSpacing(10)
         col = QVBoxLayout(); col.setContentsMargins(0, 0, 0, 0); col.setSpacing(4)
         col.addStretch(1)

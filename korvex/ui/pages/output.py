@@ -9,8 +9,8 @@ from PyQt6.QtWidgets import (
 )
 
 from korvex.i18n import N_, tr
-from korvex.ui.style import PANEL_BG, TEXT_MUTED
-from korvex.ui.widgets import LabeledSlider, no_wheel
+from korvex.ui.style import PANEL_BG, TEXT_MUTED, TRANSPARENT
+from korvex.ui.widgets import LabeledSlider, no_wheel, fit_margins
 
 
 class OutputPage(QWidget):
@@ -31,9 +31,11 @@ class OutputPage(QWidget):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Si la ventana es más estrecha que el contenido, barra en vez de cortarlo
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body = QWidget(); scroll.setWidget(body); outer.addWidget(scroll)
         l = QVBoxLayout(body); l.setContentsMargins(40, 40, 40, 40); l.setSpacing(20)
+        fit_margins(scroll, l)
         l.setAlignment(Qt.AlignmentFlag.AlignTop)
         t = QLabel(tr("Salida Maestra (Hardware)")); t.setObjectName("PageTitle"); l.addWidget(t)
         s = QLabel(tr("Selecciona el dispositivo físico. Solo hay que configurarlo una vez."))
@@ -41,8 +43,9 @@ class OutputPage(QWidget):
 
         # ---- Salida principal ----
         self.combo = no_wheel(QComboBox()); self.combo.setFixedHeight(46)
+        # Con selector: sin él, la lista que se abre también saldría en negrita
         self.combo.setStyleSheet(
-            f"font-size: 11pt; font-weight: bold; background-color: {PANEL_BG};")
+            f"QComboBox {{ font-size: 11pt; font-weight: bold; background-color: {PANEL_BG}; }}")
         # activated (y no currentIndexChanged): también salta al elegir el
         # elemento que ya se ve seleccionado, p. ej. para fijar el respaldo.
         self.combo.activated.connect(self._on_change)
@@ -83,7 +86,7 @@ class OutputPage(QWidget):
         self.chk_second = QCheckBox(tr("Activar la segunda salida"))
         self.chk_second.toggled.connect(self._on_second_toggled)
         cl.addWidget(self.chk_second)
-        self.second_box = QWidget(); self.second_box.setStyleSheet("background: transparent;")
+        self.second_box = QWidget(); self.second_box.setStyleSheet(TRANSPARENT)
         sb = QVBoxLayout(self.second_box); sb.setContentsMargins(0, 4, 0, 0); sb.setSpacing(10)
         self.combo2 = no_wheel(QComboBox()); self.combo2.setFixedHeight(40)
         self.combo2.activated.connect(self._on_second_device)
@@ -230,7 +233,7 @@ class OutputPage(QWidget):
             ci = state.channels[sn]
             row = self._route_rows.get(sn)
             if row is None:
-                row = QWidget(); row.setStyleSheet("background: transparent;")
+                row = QWidget(); row.setStyleSheet(TRANSPARENT)
                 hl = QHBoxLayout(row); hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(12)
                 name = QLabel(); name.setTextFormat(Qt.TextFormat.PlainText)
                 name.setFixedWidth(160); name.setObjectName("RouteName")

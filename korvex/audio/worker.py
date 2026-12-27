@@ -45,6 +45,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
     # falla y se desactiva solo): la ventana lo enseña aunque esté en la bandeja
     notice = pyqtSignal(str)
     finished = pyqtSignal()
+    # Una orden (atajo, --action, Stream Deck…) ya atendida: la ventana lleva
+    # la cuenta para no encolar más de las que el motor puede digerir
+    action_done = pyqtSignal()
 
     MASTER_SINK_NAME = "korvex_master"
     MASTER2_SINK_NAME = "korvex_master2"     # mezcla de la segunda salida
@@ -64,6 +67,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
         self.config_path = config_path
         self.pulse: Optional[pulsectl.Pulse] = None
         self._running = False; self._stopping = False; self._reconnecting = False
+        # Lo pone la ventana (otro hilo) al cerrar: las órdenes que queden en
+        # cola se saltan y stop() llega enseguida aunque hubiera cientos
+        self.stop_pending = False
         self._reconnect_attempts = 0
         self._reconnect_timer: Optional[QTimer] = None
         self._save_timer: Optional[QTimer] = None
@@ -522,6 +528,11 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
         state.preferred_output_desc = self.config.get("output_sink_desc", "")
         state.assignments = assignments.copy()
         return state
+
+    @pyqtSlot()
+    def ack_action(self):
+        """Va en la cola justo detrás de cada orden: al llegar aquí, ya está hecha."""
+        self.action_done.emit()
 
     def _try_lock(self, timeout=2.0):
         if not self._running or self._reconnecting or self._stopping: return False

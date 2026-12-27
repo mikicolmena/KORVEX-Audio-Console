@@ -12,7 +12,7 @@ from korvex.audio.filters import (
 )
 from korvex.audio.util import is_index_error
 from korvex.i18n import tr
-from korvex.log import log, log_once
+from korvex.log import log, log_once, log_limited
 
 
 class MicMixin:
@@ -169,7 +169,7 @@ class MicMixin:
     def toggle_mic_mute(self):
         """Atajo «mic:mute»: mutea/desmutea KORVEX Mic si está activo y, si no,
         el micrófono por defecto del sistema (así sirve aunque no uses KORVEX Mic)."""
-        if not self._try_lock(timeout=2.0): return
+        if self.stop_pending or not self._try_lock(timeout=2.0): return
         try:
             cfg = self._mic_cfg()
             mic = next((so for so in self.pulse.source_list() if so.name == self.MIC_SOURCE), None)
@@ -182,10 +182,10 @@ class MicMixin:
                 name = self.pulse.server_info().default_source_name or ""
                 src = next((so for so in self.pulse.source_list() if so.name == name), None)
                 if src is None:
-                    log("ACTION", "no hay micrófono para mutear"); return
+                    log_limited("ACTION", "no hay micrófono para mutear"); return
                 new = not bool(src.mute)
                 self.pulse.source_mute(src.index, new)
-            log("ACTION", f"micrófono {'muteado' if new else 'activo'}")
+            log_limited("ACTION", f"micrófono {'muteado' if new else 'activo'}")
             self.action_feedback.emit({"kind": "mic", "mute": new})
         except Exception as e:
             log("ERROR", f"toggle_mic_mute: {e}")

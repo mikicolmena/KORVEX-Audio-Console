@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 
 from korvex.apps.icons import DesktopIconIndex
 from korvex.i18n import N_, tr
-from korvex.ui.style import ROW_HEIGHT, TEXT_MUTED
+from korvex.ui.style import ROW_HEIGHT, TEXT_MUTED, TRANSPARENT
 from korvex.ui.widgets import AppVolumeWidget, no_wheel
 
 
@@ -67,9 +67,28 @@ class ProcessTable(QTableWidget):
         self._empty_hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10.5pt;")
         self._empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
+    # Ancho de Volumen y Canal: el normal y el mínimo. En una ventana
+    # estrecha (p. ej. media pantalla) se encogen para que el nombre de la
+    # app se siga viendo; antes se quedaba en 40 px, sin nombre.
+    VOL_W, VOL_MIN, CH_W, CH_MIN, NAME_MIN = 230, 140, 220, 150, 180
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._empty_hint.setGeometry(self.viewport().rect())
+        self._fit_columns()
+
+    def _fit_columns(self):
+        fixed = self.columnWidth(self.COL_ICON) + self.columnWidth(self.COL_MUTE)
+        short = self.NAME_MIN - (self.viewport().width() - fixed - self.VOL_W - self.CH_W)
+        cut_v = cut_c = 0
+        if short > 0:
+            room_v, room_c = self.VOL_W - self.VOL_MIN, self.CH_W - self.CH_MIN
+            cut_v = min(room_v, short * room_v // (room_v + room_c))
+            cut_c = min(room_c, short - cut_v)
+        if self.columnWidth(self.COL_VOL) != self.VOL_W - cut_v:
+            self.setColumnWidth(self.COL_VOL, self.VOL_W - cut_v)
+        if self.columnWidth(self.COL_CHANNEL) != self.CH_W - cut_c:
+            self.setColumnWidth(self.COL_CHANNEL, self.CH_W - cut_c)
 
     def _update_empty_hint(self):
         self._empty_hint.setVisible(self.rowCount() == 0)
@@ -194,7 +213,7 @@ class ProcessTable(QTableWidget):
     def _centered(w: QWidget, hmargin: int, expand: bool = False) -> QWidget:
         """Envoltorio para centrar un control en vertical dentro de la fila
         (y, con expand, que ocupe todo el ancho de la columna)."""
-        box = QWidget(); box.setStyleSheet("background: transparent;")
+        box = QWidget(); box.setStyleSheet(TRANSPARENT)
         l = QHBoxLayout(box); l.setContentsMargins(hmargin, 0, hmargin, 0)
         if expand:
             l.addWidget(w, 1, Qt.AlignmentFlag.AlignVCenter)

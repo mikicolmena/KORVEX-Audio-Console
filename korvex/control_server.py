@@ -22,6 +22,9 @@ class ControlServer(QObject):
     # Órdenes por conexión: 100/s seguidas (ráfagas de hasta 200). Una
     # Stream Deck manda ~25/s por rueda; un cliente desbocado no atasca nada
     ACTION_RATE, ACTION_BURST = 100.0, 200.0
+    # Y entre todas: abrir una conexión nueva por cada ráfaga ya no se salta
+    # el límite (cada una empezaba con su ráfaga llena)
+    GLOBAL_RATE, GLOBAL_BURST = 300.0, 1000.0
 
     def __init__(self, path: str, on_action: Callable[[str], None],
                  on_show: Callable[[], None], parent=None, abstract: Optional[str] = ""):
@@ -34,6 +37,7 @@ class ControlServer(QObject):
         self.abstract = abstract_name() if abstract == "" else abstract
         self._abstract: Optional[QLocalServer] = None
         self._clients: Dict[QLocalSocket, dict] = {}
+        self._global = {"tokens": self.GLOBAL_BURST, "t": time.monotonic()}
         self._latest = None               # último AppState sin resumir
         self._snapshot: Optional[dict] = None
         self._encoded: bytes = b""
@@ -130,7 +134,9 @@ class ControlServer(QObject):
         if not line: return
         cmd, _sep, arg = line.partition(" ")
         if cmd == "action":
-            if self._allow(st): self._on_action(arg.strip())
+            if self._allow(st) and self._allow(self._global, self.GLOBAL_RATE,
+                                               self.GLOBAL_BURST):
+                self._on_action(arg.strip())
             else: log_once("IPC", "demasiadas órdenes seguidas: se descartan las que sobran")
         elif cmd == "state":
             self._send(c, self._current())
@@ -144,9 +150,10 @@ class ControlServer(QObject):
         else:
             log_once("IPC", f"orden desconocida: {cmd[:40]!r}")
 
-    def _allow(self, st: dict) -> bool:
+    def _allow(self, st: dict, rate: float = 0.0, burst: float = 0.0) -> bool:
+        rate, burst = rate or self.ACTION_RATE, burst or self.ACTION_BURST
         now = time.monotonic()
-        st["tokens"] = min(self.ACTION_BURST, st["tokens"] + (now - st["t"]) * self.ACTION_RATE)
+        st["tokens"] = min(burst, st["tokens"] + (now - st["t"]) * rate)
         st["t"] = now
         if st["tokens"] < 1.0: return False
         st["tokens"] -= 1.0

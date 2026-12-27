@@ -3,6 +3,27 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.5] — 2026-12-27 · Revisión a fondo: interfaz y a prueba de burradas
+
+#### Interfaz
+
+- **Desplegables que salían en blanco**: en Micrófono, Aplicaciones, Salida Maestra y Ajustes, la lista que se abre aparecía con fondo blanco y el texto claro encima, casi ilegible. Ahora tienen su fondo oscuro como el resto. Las esquinas de la lista ya no dejan puntitos claros.
+- **Ventanas estrechas** (media pantalla, portátiles pequeños): el Ecualizador, Micrófono y Ajustes se cortaban por la derecha y en Aplicaciones la columna del nombre se quedaba en nada. Ahora todo cabe a partir del tamaño mínimo de la ventana (900 px): los márgenes se ajustan, las columnas de Volumen y Canal se estrechan un poco y, si aun así algo no cabe, sale una barra en vez de cortarse.
+
+#### A prueba de burradas
+
+- **Un script que manda órdenes sin parar ya no atasca KORVEX.** Abriendo una conexión nueva por cada ráfaga se podía saltar el límite; las órdenes se encolaban sin fin, la memoria subía cientos de MB, el motor tardaba horas en digerirlas (cambiando el limitador, la doble salida… sin parar) y al cerrar no llegaba a recoger el audio. Ahora hay un límite entre todas las conexiones (300 órdenes/s), el motor no tiene nunca más de 48 en cola y al cerrar se salta lo que quede: se cierra en menos de medio segundo aunque esté en plena ráfaga.
+- Las órdenes no válidas que llegan en ráfaga ya no llenan el registro (como mucho unas 30 líneas por minuto).
+- Un `config.json` editado a mano con `channel_volumes` o `channel_mutes` que no son un objeto ya no impide arrancar.
+- Importar una copia de seguridad dañada (versión o nombres de canal raros) da un mensaje claro en vez de fallar.
+- **Plugin de Stream Deck**: un ajuste raro en una tecla (editado a mano, de otra versión) ya no la rompe ni deja sin pintar a las demás; el estado de KORVEX se limpia al recibirlo.
+
+#### Probado en vivo
+
+- 3 millones de órdenes en 15 s desde 10 clientes a la vez (con basura binaria, líneas enormes y suscriptores que no leen): KORVEX sigue respondiendo en ~4 ms, la memoria no se mueve y al acabar no queda nada en cola.
+- Reiniciar PipeWire con KORVEX abierto (vuelve en 1 s), matar con `kill -9` sus filtros y lectores (se relanzan solos), congelar el servidor de audio 6 s (la ventana y el mando siguen respondiendo), 40 apps abriéndose y cerrándose a la vez y abrir KORVEX 6 veces a la vez (solo queda una).
+- 605 pruebas superadas.
+
 ## [1.11.4] — 2026-12-26 · Stream Deck con OpenDeck en Flatpak
 
 #### Arreglos

@@ -101,3 +101,24 @@ def test_app_volume_restore_bad_date_does_not_crash(qapp, tmp_path):
         "a": dict(full, at="ayer"), "b": dict(full, at=[1])}})
     pend = w.config["app_volume_restore"]
     assert set(pend) == {"a", "b"} and all(isinstance(e["at"], int) for e in pend.values())
+
+
+def test_config_with_wrong_types_still_starts(tmp_path, qapp):
+    """config.json editado a mano con tipos raros: la app arranca igual
+    (antes «"channel_volumes": 5» la dejaba sin arrancar)."""
+    import json
+    from korvex.audio.worker import AudioWorker
+    bad_values = [None, 5, "x", [1, "a"], True, {"korvex_ch_system": "abc"},
+                  {"korvex_ch_system": 1e308}]
+    keys = ["channel_volumes", "channel_mutes", "channels", "assignments", "mic", "ducking",
+            "second_output", "auto_assign", "volume_cap", "main_delay_ms", "app_volume_restore"]
+    for i, (key, bad) in enumerate((k, b) for k in keys for b in bad_values):
+        d = tmp_path / f"c{i}"; d.mkdir()
+        (d / "config.json").write_text(json.dumps({key: bad}))
+        w = AudioWorker(str(d))
+        sn = "korvex_ch_system"
+        w._mic_cfg(); w._duck_cfg(); w._second_cfg(); w._auto_assign_cfg()
+        w._volume_cap(); w._main_delay(); w._channel_eq_cfg(sn); w._channel_order([sn])
+        assert all(isinstance(v, int) for v in w._channel_volumes.values())
+        w._save_config(); w._flush_config()
+        json.loads((d / "config.json").read_text())

@@ -309,6 +309,56 @@ class KeyImages:
 # =============================================================================
 # Qué pintar y qué mandar (funciones puras: se prueban sin OpenDeck ni KORVEX)
 # =============================================================================
+def _int(v, lo: int = 0, hi: int = 100, default=None):
+    """Entero acotado; `default` si no es un número (None, NaN, texto…)."""
+    if isinstance(v, bool): return default
+    try: return max(lo, min(hi, int(v)))
+    except (TypeError, ValueError, OverflowError): return default
+
+
+def clean_state(st):
+    """El estado de KORVEX, con los tipos que espera el resto del plugin
+    (o None si no sirve). Así un campo raro (versión futura, estado a
+    medias…) no rompe el pintado: se ignora."""
+    if not isinstance(st, dict) or not isinstance(st.get("channels"), list) \
+            or not isinstance(st.get("mic"), dict):
+        return None
+    out = dict(st)
+    out["channels"] = [
+        {**c, "id": c["id"], "name": c["name"], "volume": _int(c.get("volume"), default=0),
+         "mute": bool(c.get("mute")), "eq": bool(c.get("eq")), "night": bool(c.get("night"))}
+        for c in st["channels"][:256]
+        if isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"]
+        and isinstance(c.get("name"), str)]
+    m = dict(st["mic"])
+    m["volume"] = _int(m.get("volume"))
+    m["mute"] = bool(m.get("mute"))
+    out["mic"] = m
+    sc = st.get("second")
+    if isinstance(sc, dict):
+        out["second"] = {**sc, "ready": bool(sc.get("ready")), "enabled": bool(sc.get("enabled")),
+                         "volume": _int(sc.get("volume"), default=100),
+                         "name": sc["name"] if isinstance(sc.get("name"), str) else ""}
+    else:
+        out["second"] = {}
+    out["outputs"] = [o for o in (st.get("outputs") if isinstance(st.get("outputs"), list) else [])
+                      if isinstance(o, dict) and isinstance(o.get("id"), str)
+                      and isinstance(o.get("name"), str)][:64]
+    for k in ("output", "output_id"):
+        if not isinstance(out.get(k), str): out[k] = ""
+    return out
+
+
+SETTING_STRS = ("channel", "name", "command", "press", "output", "output_name")
+
+
+def clean_settings(s) -> dict:
+    """Ajustes de una tecla o rueda (los guarda OpenDeck; se pueden editar a
+    mano): los de texto que no son texto se quitan."""
+    if not isinstance(s, dict): return {}
+    return {k: v for k, v in s.items() if k not in SETTING_STRS or isinstance(v, str)}
+
+
 def find_channel(state, ch_id: str):
     if not state or not ch_id: return None
     chans = state.get("channels") or []
@@ -350,8 +400,7 @@ def with_overlay(state, local: dict):
 
 
 def setting_int(settings: dict, name: str, default: int, lo: int, hi: int) -> int:
-    try: return max(lo, min(hi, int(settings.get(name, default))))
-    except (TypeError, ValueError): return default
+    return _int(settings.get(name, default), lo, hi, default)
 
 
 def step_of(settings: dict) -> int:
@@ -517,7 +566,7 @@ class Plugin:
         p = m.get("payload") or {}
         if not isinstance(p, dict): p = {}
         if ev == "willAppear":
-            settings = p.get("settings") if isinstance(p.get("settings"), dict) else {}
+            settings = clean_settings(p.get("settings"))
             self.contexts[ctx] = {"action": m.get("action"), "settings": settings,
                                   "encoder": p.get("controller") == "Encoder"}
             self.sent.pop(ctx, None)
@@ -525,8 +574,7 @@ class Plugin:
         elif ev == "willDisappear":
             self.contexts.pop(ctx, None); self.sent.pop(ctx, None)
         elif ev == "didReceiveSettings" and ctx in self.contexts:
-            settings = p.get("settings") if isinstance(p.get("settings"), dict) else {}
-            self.contexts[ctx]["settings"] = settings
+            self.contexts[ctx]["settings"] = clean_settings(p.get("settings"))
             self.sent.pop(ctx, None)
             await self.paint(ctx)
         elif ev == "dialRotate" and ctx in self.contexts:
@@ -659,14 +707,23 @@ class Plugin:
     async def paint(self, ctx, force: bool = False, view=None):
         c = self.contexts.get(ctx)
         if c is None or self.ws is None: return
-        r = render(c["action"], c["settings"], self.view() if view is None else view, self.lang)
+        try:
+            r = render(c["action"], c["settings"], self.view() if view is None else view, self.lang)
+            fb = self.feedback(c["action"], r) if c["encoder"] and c["action"] in VOLUME_ACTIONS \
+                else None
+        except Exception as e:
+            # Una tecla con algo raro no deja sin pintar a las demás (ni corta
+            # la conexión con KORVEX, que es desde donde se pinta todo)
+            if not c.get("bad"): log(f"no se pudo pintar {c['action']}: {e!r}")
+            c["bad"] = True
+            return
+        c["bad"] = False
         if not force and self.sent.get(ctx) == r: return
         old, self.sent[ctx] = self.sent.get(ctx), r
         if old is None or old["state"] != r["state"]:
             await self.ws.send({"event": "setState", "context": ctx, "payload": {"state": r["state"]}})
-        if c["encoder"]:
-            await self.ws.send({"event": "setFeedback", "context": ctx,
-                                "payload": self.feedback(c["action"], r)})
+        if fb is not None:
+            await self.ws.send({"event": "setFeedback", "context": ctx, "payload": fb})
             return
         title = r["title"] + (f"\n{r['value']}" if r["value"] else "")
         if old is None or (old["title"], old["value"]) != (r["title"], r["value"]):
@@ -681,7 +738,7 @@ class Plugin:
 
     @staticmethod
     def key_icon(action: str, r: dict) -> str:
-        base = {ACTION_CHANNEL: "channel", ACTION_MIC: "mic", ACTION_SECOND: "second"}[action]
+        base = {ACTION_CHANNEL: "channel", ACTION_MIC: "mic", ACTION_SECOND: "second"}.get(action, "channel")
         return f"{base}_muted_key" if r["state"] == 1 else f"{base}_key"
 
     @staticmethod
@@ -721,8 +778,8 @@ class Plugin:
                     if line.startswith(b"state "):
                         try: st = json.loads(line[6:])
                         except ValueError: continue
-                        if isinstance(st, dict) and isinstance(st.get("channels"), list) \
-                                and isinstance(st.get("mic"), dict):
+                        st = clean_state(st)
+                        if st is not None:
                             self.state = st
                             self.settle()
                             await self.paint_all()
