@@ -188,9 +188,10 @@ def test_pages_fit_minimum_window(worker):
     from korvex.ui.style import STYLESHEET
     app = QApplication.instance(); app.setStyleSheet(STYLESHEET)
     st = sample_state()
+    keep = []                       # que nada se destruya a mitad de la prueba
     for page in (EqualizerPage(), MicPage(), OutputPage(worker), SettingsPage(True, 80, True),
                  AppsPage(worker)):
-        host = QWidget(); h = QHBoxLayout(host); h.setContentsMargins(0, 0, 0, 0)
+        host = QWidget(); keep.append(host); h = QHBoxLayout(host); h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(page); host.resize(660, 560); host.show()   # 900 - barra lateral
         page.on_state_updated(st)
         for _ in range(5): app.processEvents()

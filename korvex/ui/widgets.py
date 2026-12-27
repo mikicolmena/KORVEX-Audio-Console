@@ -35,8 +35,11 @@ class _MarginFitter(QObject):
     def eventFilter(self, obj, ev):
         if ev.type() == ev.Type.Resize:
             m = 40 if obj.width() >= 760 else 20
-            if self._layout.contentsMargins().left() != m:
-                self._layout.setContentsMargins(m, 40, m, 40)
+            try:
+                if self._layout.contentsMargins().left() != m:
+                    self._layout.setContentsMargins(m, 40, m, 40)
+            except RuntimeError:            # la página se está destruyendo
+                pass
         return False
 
 

@@ -430,7 +430,9 @@ class EqualizerPage(QWidget):
         self.curve.set_eq(self._gains_from_controls(), on)
 
     def hideEvent(self, event):
-        super().hideEvent(event); self._end_compare()
+        super().hideEvent(event)
+        # (puede llegar mientras Qt destruye la página, ya sin sus botones)
+        if getattr(self, "btn_compare", None) is not None: self._end_compare()
 
     def _on_dyn(self, on: bool):
         if self._cur() is None: return
