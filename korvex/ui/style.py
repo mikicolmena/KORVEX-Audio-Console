@@ -52,7 +52,7 @@ QSlider#EqBand::handle:vertical:disabled {{ border-color: {BORDER_HOVER}; }}
 QLabel#EqBandValue {{ color: {TEXT_MAIN}; font-size: 8.5pt; font-weight: 600; }}
 QLabel#EqBandFreq {{ color: {TEXT_MAIN}; font-size: 9pt; font-weight: 700; }}
 QLabel#EqBandUnit {{ color: {TEXT_MUTED}; font-size: 7.5pt; }}
-QPushButton#ModeBtn {{ background-color: {PANEL_BG}; border: 1px solid {BORDER}; padding: 0 18px; border-radius: 8px; color: {TEXT_MUTED}; font-weight: 600; }}
+QPushButton#ModeBtn {{ background-color: {PANEL_BG}; border: 1px solid {BORDER}; padding: 0 14px; border-radius: 8px; color: {TEXT_MUTED}; font-weight: 600; }}
 QPushButton#ModeBtn:hover {{ background-color: {PANEL_LIGHT}; color: {TEXT_MAIN}; }}
 QPushButton#ModeBtn:checked {{ background-color: {ACCENT_DIM}; border-color: {ACCENT}; color: {ACCENT}; }}
 QPushButton#ModeBtn:disabled {{ color: {BORDER_HOVER}; }}
