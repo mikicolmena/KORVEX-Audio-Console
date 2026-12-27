@@ -8,7 +8,7 @@ Todas las versiones de KORVEX Audio Console. Cada una se publica en
 #### Interfaz
 
 - **Desplegables que salían en blanco**: en Micrófono, Aplicaciones, Salida Maestra y Ajustes, la lista que se abre aparecía con fondo blanco y el texto claro encima, casi ilegible. Ahora tienen su fondo oscuro como el resto. Las esquinas de la lista ya no dejan puntitos claros.
-- **Ventanas estrechas** (media pantalla, portátiles pequeños): el Ecualizador, Micrófono y Ajustes se cortaban por la derecha y en Aplicaciones la columna del nombre se quedaba en nada. Ahora todo cabe a partir del tamaño mínimo de la ventana (900 px): los márgenes se ajustan, las columnas de Volumen y Canal se estrechan un poco y, si aun así algo no cabe, sale una barra en vez de cortarse.
+- **Ventanas estrechas** (media pantalla, portátiles pequeños): el Ecualizador, Micrófono y Ajustes se cortaban por la derecha y en Aplicaciones la columna del nombre se quedaba en nada. Ahora todo cabe a partir del tamaño mínimo de la ventana (900 px), también con fuentes más anchas: los márgenes se ajustan, las columnas de Volumen y Canal se estrechan un poco y, si aun así algo no cabe, sale una barra en vez de cortarse.
 
 #### A prueba de burradas
 
@@ -16,6 +16,7 @@ Todas las versiones de KORVEX Audio Console. Cada una se publica en
 - Las órdenes no válidas que llegan en ráfaga ya no llenan el registro (como mucho unas 30 líneas por minuto).
 - Un `config.json` editado a mano con `channel_volumes` o `channel_mutes` que no son un objeto ya no impide arrancar.
 - Importar una copia de seguridad dañada (versión o nombres de canal raros) da un mensaje claro en vez de fallar.
+- **Lista para PyQt 6.12**: con esa versión, un error dentro de la interfaz cierra el programa de golpe si nadie lo recoge. KORVEX ya lo recoge (lo apunta en el registro y sigue funcionando), y se ha corregido el caso concreto que lo provocaba al cerrar la página del Ecualizador.
 - **Plugin de Stream Deck**: un ajuste raro en una tecla (editado a mano, de otra versión) ya no la rompe ni deja sin pintar a las demás; el estado de KORVEX se limpia al recibirlo.
 
 #### Probado en vivo
