@@ -32,6 +32,11 @@ VOLUME_ACTIONS = (ACTION_CHANNEL, ACTION_MIC, ACTION_SECOND)
 MEDIA_ACTIONS = {ACTION_PLAYPAUSE: "media:playpause", ACTION_NEXT: "media:next",
                  ACTION_PREVIOUS: "media:previous"}
 MEDIA_PROTO = 3
+# Vúmetro en la pantalla de las ruedas (KORVEX ≥ 1.11.6): diseño propio con
+# una barra de nivel encima de la del volumen
+METER_PROTO = 3
+VU_LAYOUT = "layouts/vu.json"
+METER_ACTIONS = (ACTION_CHANNEL, ACTION_MIC)
 
 COALESCE_S = 0.04            # giros: una orden cada 40 ms como mucho por canal
 CONFIRM_S = 0.3              # lo tocado se da por bueno si KORVEX dice lo mismo pasado esto…
@@ -363,6 +368,11 @@ def clean_state(st):
 SETTING_STRS = ("channel", "name", "command", "press", "output", "output_name")
 
 
+def meter_on(settings: dict) -> bool:
+    """¿Vúmetro en la pantalla de la rueda? Sí, salvo que se quite en sus ajustes."""
+    return settings.get("meter", True) is not False
+
+
 def clean_settings(s) -> dict:
     """Ajustes de una tecla o rueda (los guarda OpenDeck; se pueden editar a
     mano): los de texto que no son texto se quitan."""
@@ -542,6 +552,8 @@ class Plugin:
         self._flush_task = None
         self._repaint_soon = False
         self._last_paint = 0.0
+        self.peaks = {}                      # nivel de cada canal (0-100) según KORVEX
+        self._meters_asked = None            # lo último pedido a KORVEX («meters …»)
 
     @property
     def proto(self) -> int:
@@ -588,13 +600,18 @@ class Plugin:
             self.contexts[ctx] = {"action": m.get("action"), "settings": settings,
                                   "encoder": p.get("controller") == "Encoder", "ctx": ctx}
             self.sent.pop(ctx, None)
+            await self.sync_layout(ctx)
             await self.paint(ctx)
+            await self.ask_meters()
         elif ev == "willDisappear":
             self.contexts.pop(ctx, None); self.sent.pop(ctx, None)
+            await self.ask_meters()
         elif ev == "didReceiveSettings" and ctx in self.contexts:
             self.contexts[ctx]["settings"] = clean_settings(p.get("settings"))
             self.sent.pop(ctx, None)
+            await self.sync_layout(ctx)
             await self.paint(ctx)
+            await self.ask_meters()
         elif ev == "dialRotate" and ctx in self.contexts:
             c = self.contexts[ctx]
             try: ticks = int(p.get("ticks", 0))
@@ -616,6 +633,47 @@ class Plugin:
                                         "connected": self.state is not None,
                                         "flatpak": IN_FLATPAK,
                                         "proto": self.proto, "lang": self.lang}})
+
+    # ---------------- Vúmetros de las ruedas ----------------
+    def meter_key(self, c):
+        """Qué nivel enseña esta rueda («korvex_ch_…» o "mic"), o None."""
+        if not c["encoder"] or c["action"] not in METER_ACTIONS or not meter_on(c["settings"]):
+            return None
+        if self.state is not None and self.proto < METER_PROTO: return None
+        key = target_key(c["action"], c["settings"], self.state)
+        if key is None: return None
+        return key[1] if key[0] == "ch" else "mic"
+
+    async def sync_layout(self, ctx):
+        """Diseño de la pantalla de la rueda: con vúmetro o el de siempre."""
+        c = self.contexts.get(ctx)
+        if c is None or not c["encoder"] or c["action"] not in METER_ACTIONS or self.ws is None:
+            return
+        want = VU_LAYOUT if meter_on(c["settings"]) else "$B1"
+        if c.get("layout") == want: return
+        c["layout"] = want
+        c.pop("vu", None)
+        self.sent.pop(ctx, None)              # el diseño nuevo empieza vacío: todo otra vez
+        await self.ws.send({"event": "setFeedbackLayout", "context": ctx,
+                            "payload": {"layout": want}})
+
+    async def ask_meters(self):
+        """Le dice a KORVEX qué niveles necesitan las ruedas (solo si cambia)."""
+        if self.kw is None or self.state is None or self.proto < METER_PROTO: return
+        keys = sorted({k for k in (self.meter_key(c) for c in self.contexts.values()) if k})
+        if keys == (self._meters_asked or []): return     # conexión nueva = ninguno
+        self._meters_asked = keys
+        await self.send_line("meters " + ",".join(keys))
+
+    async def paint_meters(self):
+        for ctx, c in list(self.contexts.items()):
+            if c.get("layout") != VU_LAYOUT: continue
+            key = self.meter_key(c)
+            level = _int(self.peaks.get(key), default=0) if key else 0
+            if c.get("vu") == level: continue
+            c["vu"] = level
+            await self.ws.send({"event": "setFeedback", "context": ctx,
+                                "payload": {"vu": {"value": level}}})
 
     # ---------------- Tocar: se ve al momento y se manda junto ----------------
     def turn(self, c, delta: int):
@@ -758,6 +816,10 @@ class Plugin:
         if old is None or old["state"] != r["state"]:
             await self.ws.send({"event": "setState", "context": ctx, "payload": {"state": r["state"]}})
         if fb is not None:
+            if c.get("layout") == VU_LAYOUT:
+                key = self.meter_key(c)
+                c["vu"] = _int(self.peaks.get(key), default=0) if key else 0
+                fb["vu"] = {"value": c["vu"]}
             await self.ws.send({"event": "setFeedback", "context": ctx, "payload": fb})
             return
         if c["action"] in MEDIA_ACTIONS: return       # su icono y el título que elijas
@@ -795,9 +857,12 @@ class Plugin:
 
     # ---------------- KORVEX ----------------
     async def send_korvex(self, cmd: str):
-        if not cmd or self.kw is None: return
+        if cmd: await self.send_line(f"action {cmd}")
+
+    async def send_line(self, line: str):
+        if self.kw is None: return
         try:
-            self.kw.write(f"action {cmd}\n".encode()); await self.kw.drain()
+            self.kw.write(f"{line}\n".encode()); await self.kw.drain()
         except (OSError, ConnectionError):
             self.kw = None
 
@@ -811,7 +876,13 @@ class Plugin:
                 while True:
                     line = await reader.readline()
                     if not line: break
-                    if line.startswith(b"state "):
+                    if line.startswith(b"peaks "):
+                        try: pk = json.loads(line[6:])
+                        except ValueError: continue
+                        if isinstance(pk, dict):
+                            self.peaks = pk
+                            await self.paint_meters()
+                    elif line.startswith(b"state "):
                         try: st = json.loads(line[6:])
                         except ValueError: continue
                         st = clean_state(st)
@@ -819,6 +890,7 @@ class Plugin:
                             self.state = st
                             self.settle()
                             await self.paint_all()
+                            await self.ask_meters()   # un canal renombrado, KORVEX nuevo…
             except asyncio.CancelledError:
                 raise
             except Exception as e:          # socket cerrado, línea enorme, estado raro…
@@ -828,6 +900,10 @@ class Plugin:
                 try: self.kw.close()
                 except Exception: pass
             self.kw = None
+            self._meters_asked = None               # al volver se piden otra vez
+            if self.peaks:
+                self.peaks = {}
+                await self.paint_meters()
             if self.state is not None:
                 self.state = None; self.local.clear(); self.pending.clear()
                 await self.paint_all()              # «KORVEX cerrado»

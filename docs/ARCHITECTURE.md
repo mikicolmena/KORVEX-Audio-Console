@@ -259,6 +259,15 @@ siendo «mostrar la ventana», así que las versiones anteriores de
   sondeos. A qué reproductor va cada orden lo decide `media.plan` (pausar
   = todo lo que suena; lo demás, al último que empezó). Se prueba con
   reproductores falsos bajo `dbus-run-session` (`tests/test_media.py`).
+- **Vúmetros de las ruedas** (1.11.6): el plugin manda `meters <sink>,<sink>…`
+  con los canales de sus ruedas; `ControlServer` junta los de todos los
+  clientes (`meters_wanted`) y el motor (`set_deck_meters`) mantiene esos
+  lectores aunque la ventana esté oculta (`_meter_wanted`). Cada 2 ticks
+  (~15/s) emite `deck_peaks` con `worker_meters.deck_level` (curva cúbica,
+  como el volumen de PulseAudio, en pasos de 2 %) solo si cambió, y el
+  servidor manda a cada cliente sus niveles (`peaks {…}`), saltándose al que
+  no lee. El plugin usa un diseño propio (`layouts/vu.json`, cargado con
+  `setFeedbackLayout`) y repinta solo la barra `vu`.
 - **OpenDeck en Flatpak** (1.11.4) no ve `XDG_RUNTIME_DIR`, pero comparte la
   red del equipo (`--share=network`) y con ella los sockets Unix
   abstractos. `ControlServer` abre también `@korvex-audio-console.<uid>`

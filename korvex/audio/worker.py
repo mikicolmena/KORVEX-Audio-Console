@@ -35,6 +35,7 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
                   AppsMixin, DuckingMixin, MicMixin, ConfigMixin, QObject):
     state_updated = pyqtSignal(object)
     peaks_updated = pyqtSignal(dict)
+    deck_peaks = pyqtSignal(dict)       # {canal o "mic": 0-100} para la Stream Deck
     spectrum_updated = pyqtSignal(list)      # analizador: dBFS de cada zona (ver spectrum.py)
     error_occurred = pyqtSignal(str)
     operation_finished = pyqtSignal(bool, str)
@@ -93,6 +94,9 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
         self._output_retry_at = 0.0
         self._second_retry_at = 0.0
         self._meter_mode = "channels"   # qué vúmetros se leen (ver set_meter_mode)
+        self._deck_meters: set = set()  # los que enseña una Stream Deck (set_deck_meters)
+        self._last_deck: dict = {}
+        self._deck_tick = 0
         self._last_peaks: dict = {}
         self._peak_cache: Dict[str, float] = {}
         self._peak_lock = threading.Lock()
@@ -280,6 +284,10 @@ class AudioWorker(MetersMixin, GraphMixin, RoutingMixin, ChannelsMixin, ActionsM
         self._last_peaks = {}
         try: self.peaks_updated.emit(zero)
         except Exception: pass
+        if self._deck_meters:          # que la Stream Deck no se quede con el último nivel
+            self._last_deck = {k: 0 for k in self._deck_meters}
+            try: self.deck_peaks.emit(dict(self._last_deck))
+            except Exception: pass
         log("PULSE", "Conexión perdida con el servidor de audio; reconectando…")
         wait_time = min(0.5 * (2 ** self._reconnect_attempts), 5.0)
         self._reconnect_attempts += 1

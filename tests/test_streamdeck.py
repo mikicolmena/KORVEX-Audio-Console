@@ -430,7 +430,7 @@ def test_plugin_end_to_end(tmp_path):
     p = load_plugin()
     p.COALESCE_S = 0.05
     k_path = str(tmp_path / "k.sock")
-    to_korvex = []
+    to_korvex, meters = [], []
     snap = ipc.deck_state(sample_state(50), "x")
 
     async def scenario():
@@ -441,6 +441,8 @@ def test_plugin_end_to_end(tmp_path):
             while True:
                 line = await reader.readline()
                 if not line: break
+                if line.startswith(b"meters "):          # vúmetro de la rueda
+                    meters.append(line.decode()[7:].strip()); continue
                 assert line.startswith(b"action ")
                 to_korvex.append(line.decode()[7:].strip())
         ksrv = await asyncio.start_unix_server(korvex, k_path)
@@ -483,6 +485,10 @@ def test_plugin_end_to_end(tmp_path):
     assert feedback[-1]["value"]["value"] == "Mute"                    # mute al momento
     states = [m["payload"]["state"] for m in sent if m["event"] == "setState"]
     assert states[-1] == 1
+    # La rueda pide el vúmetro de su canal y usa el diseño con vúmetro
+    assert meters == ["korvex_ch_gaming"]
+    assert {"event": "setFeedbackLayout", "context": "dev.Default.Encoder.0.0",
+            "payload": {"layout": p.VU_LAYOUT}} in sent
 
 
 def test_install_plugin(tmp_path, isolated_home):

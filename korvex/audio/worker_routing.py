@@ -1,6 +1,6 @@
 """Salidas: principal, segunda salida, retardos y ruta de cada canal."""
 
-import time
+import subprocess, time
 from typing import List, Optional
 
 import pulsectl
@@ -10,7 +10,8 @@ from korvex.audio.filters import FilterProcess, dynamics_available, eq_is_flat, 
 from korvex.audio.loopback import LoopbackProcess
 from korvex.audio.util import is_index_error
 from korvex.i18n import tr
-from korvex.log import log, log_once
+from korvex.audio.tools import HAS_PACTL
+from korvex.log import log, log_limited, log_once
 
 
 class RoutingMixin:
@@ -347,15 +348,48 @@ class RoutingMixin:
                 current = self.pulse.server_info().default_sink_name or ""
             except Exception as e:
                 log_once("POLL", f"server_info: {e}"); return
-        if current.startswith(self.CHANNEL_PREFIX): return
+        if current.startswith(self.CHANNEL_PREFIX):
+            self._stale_default = ""; return
+        now = time.time()
+        # pipewire-pulse a veces deja a KORVEX con una copia vieja de la
+        # salida por defecto: ya está en System, pero esta conexión sigue
+        # diciendo la de antes y, como ponerla otra vez no cambia nada, no
+        # avisa y no se corrige nunca. KORVEX la «arreglaba» 4 veces por
+        # segundo sin fin (240 líneas por minuto en el registro). Si se acaba
+        # de poner y vuelve a salir la misma, se pregunta con otra conexión.
+        stale = getattr(self, "_stale_default", "")
+        if current == stale and now - getattr(self, "_stale_checked", 0.0) < 2.0: return
+        if now - getattr(self, "_default_set_at", 0.0) < 5.0 or current == stale:
+            real = self._fresh_default_sink()
+            self._stale_checked = now
+            if real.startswith(self.CHANNEL_PREFIX):
+                if current != stale:
+                    log_once("OUTPUT", "el servidor de audio da a KORVEX una salida por defecto "
+                                       "antigua; ya está en su sitio, se ignora")
+                self._stale_default = current
+                return
+        self._stale_default = ""
         so = self._get_sink_by_name(f"{self.CHANNEL_PREFIX}system")
         if so:
             try:
                 self.pulse.default_set(so)
-                if time.time() - self._graph_ready_at > 2.0:   # al arrancar no es noticia
-                    log("OUTPUT", f"Salida del sistema '{current}' -> System")
+                self._default_set_at = now
+                if now - self._graph_ready_at > 2.0:   # al arrancar no es noticia
+                    log_limited("OUTPUT", f"Salida del sistema '{current}' -> System")
             except Exception as e:
                 log_once("POLL", f"default_set: {e}")
+
+    @staticmethod
+    def _fresh_default_sink() -> str:
+        """La salida por defecto preguntada con una conexión nueva (pactl), o
+        "" si no se puede saber."""
+        if not HAS_PACTL: return ""
+        try:
+            r = subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True,
+                               timeout=1.0)
+            return r.stdout.strip() if r.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
 
     # ------------------------------------------------------------------
     # Segunda salida, retardos y ruta de cada canal

@@ -4,7 +4,7 @@ Vive en el hilo de la interfaz. Atiende órdenes (``--action``, atajos de
 otros escritorios, plugin de Stream Deck) y, a quien se suscribe, le manda el
 estado SOLO cuando cambia: sin sondeos ni vúmetros, para no gastar CPU."""
 
-import time
+import json, time
 from typing import Callable, Dict, Optional
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
@@ -26,6 +26,9 @@ class ControlServer(QObject):
     # el límite (cada una empezaba con su ráfaga llena)
     GLOBAL_RATE, GLOBAL_BURST = 300.0, 1000.0
     subscribed = pyqtSignal()         # alguien quiere el estado (arranca la música)
+    meters_wanted = pyqtSignal(list)  # vúmetros que quieren los clientes (todos juntos)
+    MAX_METERS = 16                   # por cliente (una Stream Deck+ tiene 4 ruedas)
+    METERS_MAX_PENDING = 64 << 10     # cliente que no lee: se saltan niveles, no se cierra
 
     def __init__(self, path: str, on_action: Callable[[str], None],
                  on_show: Callable[[], None], parent=None, abstract: Optional[str] = ""):
@@ -90,7 +93,8 @@ class ControlServer(QObject):
                 log_once("IPC", "demasiadas conexiones a la vez; se rechaza una")
                 c.abort(); c.deleteLater(); continue
             self._clients[c] = {"buf": bytearray(), "lines": 0, "sub": False, "done": False,
-                                "tokens": self.ACTION_BURST, "t": time.monotonic()}
+                                "tokens": self.ACTION_BURST, "t": time.monotonic(),
+                                "meters": (), "sent_peaks": None}
             c.readyRead.connect(lambda c=c: self._on_read(c))
             c.disconnected.connect(lambda c=c: self._on_disconnected(c))
             if c.state() != QLocalSocket.LocalSocketState.ConnectedState:
@@ -123,11 +127,14 @@ class ControlServer(QObject):
         elif st["lines"] == 0:
             self._on_show()                         # abrir la app otra vez = mostrar esta
         self._clients.pop(c, None)
+        if st["meters"]: self._sync_meters()
         c.deleteLater()
 
     def _drop(self, c: QLocalSocket):
         st = self._clients.pop(c, None)
-        if st is not None: st["done"] = True
+        if st is not None:
+            st["done"] = True
+            if st["meters"]: self._sync_meters()
         c.abort(); c.deleteLater()
 
     # ---------------- Órdenes ----------------
@@ -151,6 +158,17 @@ class ControlServer(QObject):
             self._send(c, self._current())
         elif cmd == "ping":
             self._send(c, b"pong\n")
+        elif cmd == "meters":
+            # «meters korvex_ch_gaming,mic»: sus niveles, ~15 veces por segundo y
+            # solo si cambian («peaks {…}»). «meters» a secas: ninguno.
+            if not self._allow(st): return
+            keys = []
+            for k in arg.split(","):
+                k = k.strip()
+                if k and len(k) <= 128 and k not in keys: keys.append(k)
+                if len(keys) >= self.MAX_METERS: break
+            st["meters"], st["sent_peaks"] = tuple(keys), None
+            self._sync_meters()
         else:
             log_once("IPC", f"orden desconocida: {cmd[:40]!r}")
 
@@ -169,6 +187,24 @@ class ControlServer(QObject):
             log_once("IPC", "un cliente no lee lo que se le manda: se cierra")
             self._drop(c); return
         c.write(data)
+
+    # ---------------- Vúmetros ----------------
+    def _sync_meters(self):
+        want = sorted({k for st in self._clients.values() for k in st["meters"]})
+        if want != getattr(self, "_meters_sent", None):
+            self._meters_sent = want
+            self.meters_wanted.emit(want)
+
+    @pyqtSlot(dict)
+    def on_peaks(self, peaks: dict):
+        """Niveles del motor (0-100) -> a cada cliente, los suyos."""
+        for c, st in list(self._clients.items()):
+            if not st["meters"]: continue
+            mine = {k: int(peaks.get(k, 0)) for k in st["meters"]}
+            if mine == st["sent_peaks"]: continue
+            if c.bytesToWrite() > self.METERS_MAX_PENDING: continue   # ya le llegarán los siguientes
+            st["sent_peaks"] = mine
+            self._send(c, ("peaks " + json.dumps(mine, separators=(",", ":")) + "\n").encode())
 
     # ---------------- Estado ----------------
     @pyqtSlot(object)

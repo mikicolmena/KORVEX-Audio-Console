@@ -10,11 +10,53 @@ from korvex.audio.spectrum import SpectrumReader, available as spectrum_availabl
 from korvex.audio.tools import HAS_PAREC
 
 
+def deck_level(level: float) -> int:
+    """Nivel del vúmetro (0-1, con la ganancia de PeakReader) -> 0-100 para la
+    pantalla de una rueda, con la MISMA curva que el volumen (cúbica, la de
+    PulseAudio/PipeWire): un canal al 50 % suena a 1/8 (-18 dB), y en una
+    escala lineal la barra apenas pasaba del 10 %. Así la música fuerte llega
+    hasta donde está la barra del volumen. En pasos de 2 %: lo que no se nota
+    no se manda (ni se repinta). Por debajo de -60 dB, nada (ruido de fondo)."""
+    amp = max(0.0, min(1.0, level / PeakReader.GAIN))
+    if amp < 0.001: return 0
+    return round(amp ** (1 / 3) * 50) * 2
+
+
 class MetersMixin:
 
     @property
     def _meters_enabled(self) -> bool:
-        return self._meter_mode != "off"
+        return self._meter_mode != "off" or bool(self._deck_meters)
+
+    def _meter_wanted(self, key: str, kind: str) -> bool:
+        """¿Hace falta este vúmetro? El de la pestaña que se ve, el del
+        ducking (siempre) y los que pide la Stream Deck (aunque la ventana
+        esté oculta)."""
+        return kind == "duck" or kind == self._meter_mode or key in self._deck_meters
+
+    @pyqtSlot(list)
+    def set_deck_meters(self, keys: list):
+        """Vúmetros que enseña una Stream Deck en sus ruedas: canales (su
+        sink) y "mic" (KORVEX Mic). Lista vacía = ninguno."""
+        want = set()
+        for k in keys or []:
+            if isinstance(k, str) and (k == "mic" or k.startswith("korvex_ch_")):
+                want.add(k)
+            if len(want) >= self.MAX_DECK_METERS: break
+        old, self._deck_meters = self._deck_meters, want
+        for key in old - want:
+            if not self._meter_wanted(key, self._reader_kind(key)): self._stop_peak_reader(key)
+        self._last_deck = {}
+        if self._running and not self._reconnecting:
+            for key in want - old:
+                if key != "mic" and self._sink_exists(key): self._start_peak_reader(key)
+            # (el del micro arranca en el siguiente sondeo, en _sync_mic)
+            if self._peak_timer:
+                if self._meters_enabled: self._peak_timer.start()
+                else: self._peak_timer.stop()
+
+    MAX_DECK_METERS = 16
+    DECK_EVERY = 2               # a la Stream Deck, uno de cada 2 ticks (~15 por segundo)
 
     @pyqtSlot(str)
     def set_meter_mode(self, mode: str):
@@ -30,15 +72,14 @@ class MetersMixin:
         # el último nivel congelado). El lector del ducking sigue siempre.
         zero = {}
         for key in list(self._peak_readers):
-            kind = self._reader_kind(key)
-            if kind != "duck" and kind != mode:
+            if not self._meter_wanted(key, self._reader_kind(key)):
                 self._stop_peak_reader(key); zero[key] = 0.0
         if old == "channels" or mode == "off":
             zero.update({sn: 0.0 for sn in self._channel_volumes})
         self._last_peaks = {}
         if zero: self.peaks_updated.emit(zero)
         if mode == "off":
-            if self._peak_timer: self._peak_timer.stop()
+            if self._peak_timer and not self._meters_enabled: self._peak_timer.stop()
             return
         # (los del micro arrancan en el siguiente sondeo, en _sync_mic)
         if self._running and not self._reconnecting:
@@ -88,8 +129,9 @@ class MetersMixin:
                            device: Optional[str] = None, kind: Optional[str] = None):
         if not HAS_PAREC: return
         kind = kind or ("apps" if stream_index is not None else "channels")
-        # El del ducking va siempre; el resto, solo si se está viendo
-        if kind != "duck" and self._meter_mode != kind: return
+        # El del ducking va siempre; el resto, solo si se está viendo (o lo
+        # enseña una Stream Deck)
+        if not self._meter_wanted(sink_name, kind): return
         old = self._peak_readers.get(sink_name)
         if old is not None:
             if old.stream_index != stream_index or old.device != device:
@@ -144,6 +186,16 @@ class MetersMixin:
                 snapshot[sn] = 0.0
             else:
                 snapshot[sn] = round(snapshot[sn], 3)
+        if self._deck_meters:
+            self._deck_tick = (self._deck_tick + 1) % self.DECK_EVERY
+            if self._deck_tick == 0:
+                deck = {k: deck_level(snapshot.get(k, 0.0)) for k in self._deck_meters}
+                if deck != self._last_deck:
+                    self._last_deck = deck
+                    try: self.deck_peaks.emit(deck)
+                    except Exception: pass
+        # Con la ventana oculta solo se leen los de la Stream Deck: las páginas no
+        if self._meter_mode == "off": return
         # En silencio no se manda nada: antes eran 50 señales/s con todo a 0
         if snapshot == self._last_peaks: return
         self._last_peaks = snapshot

@@ -306,6 +306,7 @@ def test_plugin_two_dials_crazy(tmp_path):
                 while True:
                     line = await reader.readline()
                     if not line: break
+                    if line.startswith(b"meters"): continue      # vúmetros de las ruedas
                     cmd = line.decode()[7:].strip()
                     korvex_cmds.append((time.monotonic(), cmd))
                     await asyncio.sleep(0.003)          # lo que tarda el motor de verdad

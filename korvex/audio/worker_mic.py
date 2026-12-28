@@ -126,7 +126,7 @@ class MicMixin:
                     f"source={self.MIC_SOURCE} sink={want} latency_msec=20 "
                     f"source_dont_move=true sink_dont_move=true", "lb:mic->monitor") is not None:
                 self._mic_monitor_target = want
-        if self._meter_mode == "mic":
+        if self._meter_mode == "mic" or "mic" in self._deck_meters:
             self._start_peak_reader("mic", device=self.MIC_SOURCE, kind="mic")
 
     def _mic_fx_died(self, fx, now: float, uses_plugins: bool):

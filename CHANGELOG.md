@@ -3,7 +3,15 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
-## [1.11.6] — 2026-12-28 · Botones de música en la Stream Deck
+## [1.11.6] — 2026-12-28 · Vúmetros en las ruedas y botones de música en la Stream Deck
+
+#### Vúmetros en la pantalla de las ruedas (Stream Deck+)
+
+- **Cada rueda de un canal (o del micro) enseña su vúmetro**: una barra fina, verde → amarillo → rojo, justo encima de la del volumen. Va con la misma curva que el volumen: con el canal al 50 % la música fuerte llega a la mitad de la barra, al 100 % al final y muteado se queda a cero.
+- Funciona con la ventana de KORVEX oculta o minimizada: KORVEX lee solo los canales que tienes en las ruedas y le manda los niveles al plugin ~15 veces por segundo, y solo cuando cambian (con silencio, nada). Con las 4 ruedas: ~2 % de un núcleo OpenDeck y ~3 % KORVEX.
+- Se puede quitar en cada rueda (ajustes de la acción → **Vúmetro: No**) y vuelve el diseño de siempre. El del micro necesita KORVEX Mic.
+
+#### Botones de música
 
 - **Tres acciones nuevas en el plugin de OpenDeck: Reproducir / Pausa, Siguiente y Anterior.** Controlan la música o el vídeo que esté sonando: Spotify, el navegador, Jellyfin, VLC… (cualquier reproductor con MPRIS). La orden la da KORVEX, así que funcionan también con OpenDeck en Flatpak.
 - La tecla de reproducir muestra ▶ o ❙❙ según suene algo o no, al momento al pulsarla y también si pausas desde el propio reproductor (KORVEX escucha sus avisos, sin consultar en bucle).
@@ -11,8 +19,15 @@ Todas las versiones de KORVEX Audio Console. Cada una se publica en
 - Las teclas de música respetan el título que les pongas en OpenDeck.
 - También desde el teclado o scripts: `korvex-audio-console --action media:playpause` (o `media:next`, `media:previous`).
 - A prueba de cuelgues: los reproductores se consultan en un hilo aparte con 300 ms de espera máxima; uno colgado se aparta 30 s y la ventana no se para (probado con un reproductor congelado y ráfagas de órdenes: la ventana nunca se detuvo más de 3 ms).
-- Protocolo del canal de control 3: órdenes `media:*` y `media` en el estado.
-- 618 pruebas superadas (también con reproductores MPRIS falsos en un bus D-Bus propio).
+
+#### Corregido
+
+- **KORVEX corregía la salida por defecto 4 veces por segundo sin fin** (y llenaba el registro con 240 líneas por minuto) cuando el servidor de audio le daba una copia vieja: la salida ya estaba en System, pero a KORVEX le seguía diciendo la de antes. Ahora, si acaba de ponerla y le sale lo mismo, lo comprueba con otra conexión y no insiste; si cambia de verdad (unos auriculares Bluetooth que se conectan), se corrige como siempre.
+
+#### Por dentro
+
+- Protocolo del canal de control 3: órdenes `media:*` y `media` en el estado; `meters <canales>` y líneas `peaks {…}` para los vúmetros.
+- 624 pruebas superadas (también con reproductores MPRIS falsos en un bus D-Bus propio). Probado en vivo en una Stream Deck+ con OpenDeck 2.14.3.
 
 ## [1.11.5] — 2026-12-27 · Revisión a fondo: interfaz y a prueba de burradas
 

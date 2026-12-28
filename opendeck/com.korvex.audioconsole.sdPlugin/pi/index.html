@@ -45,12 +45,17 @@
     <input id="preset" type="range" min="0" max="100" value="50">
     <span class="val" id="preset-val">50 %</span>
   </div>
+  <div class="row" id="row-meter" hidden>
+    <label for="meter" data-t="meter">Vúmetro</label>
+    <select id="meter"></select>
+  </div>
   <div class="hint" id="hint"></div>
 
 <script>
 "use strict";
 const T = {
-  es: { command: "Orden", channel: "Canal", output: "Salida", step: "Paso", press: "Al pulsar",
+  es: { meter: "Vúmetro", meter_on: "Sí, encima del volumen", meter_off: "No",
+        command: "Orden", channel: "Canal", output: "Salida", step: "Paso", press: "Al pulsar",
         preset: "Volumen", pick: "— Elige un canal —", pick_out: "— Elige una salida —",
         closed: "KORVEX Audio Console no está abierto: ábrelo para ver tus canales y salidas.",
         old: "Actualiza KORVEX Audio Console: esta acción necesita la versión 1.11.3 o posterior.",
@@ -70,7 +75,8 @@ const T = {
                 "output": "Pasar a una salida concreta", "second:toggle": "Doble salida sí / no",
                 "eq": "Ecualizador de un canal sí / no", "night": "Modo noche de un canal",
                 "show": "Mostrar / ocultar KORVEX" } },
-  en: { command: "Command", channel: "Channel", output: "Output", step: "Step", press: "On press",
+  en: { meter: "Meter", meter_on: "Yes, above the volume", meter_off: "No",
+        command: "Command", channel: "Channel", output: "Output", step: "Step", press: "On press",
         preset: "Volume", pick: "— Pick a channel —", pick_out: "— Pick an output —",
         closed: "KORVEX Audio Console is not running: open it to see your channels and outputs.",
         old: "Update KORVEX Audio Console: this action needs version 1.11.3 or later.",
@@ -94,7 +100,7 @@ const T = {
 const NEEDS_CHANNEL = ["eq", "night"];
 const NEEDS_V2 = ["output", "second:toggle"];
 let ws, uuid, action = "", settings = {}, lang = "es", channels = [], outputs = [];
-let connected = false, proto = 2, flatpak = false;
+let connected = false, proto = 2, flatpak = false, controller = "";
 const $ = (id) => document.getElementById(id);
 
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -121,6 +127,11 @@ function render() {
   $("row-press").hidden = !isVol;
   $("row-channel").hidden = !(k === "channel" || (isCmd && NEEDS_CHANNEL.includes(cmd)));
   $("row-output").hidden = !(isCmd && cmd === "output");
+  // Vúmetro: solo en la pantalla de las ruedas (Stream Deck+)
+  $("row-meter").hidden = !((k === "channel" || k === "mic") && controller === "Encoder");
+  { const sel = $("meter"); sel.textContent = "";
+    sel.add(new Option(t("meter_on"), "on")); sel.add(new Option(t("meter_off"), "off"));
+    sel.value = settings.meter === false ? "off" : "on"; }
   if (isCmd) {
     const sel = $("command"); sel.textContent = "";
     for (const [key, v] of Object.entries(t("cmds"))) sel.add(new Option(v, key));
@@ -168,6 +179,7 @@ $("output").addEventListener("change", (e) => {
   settings.output_name = o ? o.name : "";
   save();
 });
+$("meter").addEventListener("change", (e) => { settings.meter = e.target.value === "on"; save(); });
 $("press").addEventListener("change", (e) => { settings.press = e.target.value; save(); render(); });
 $("step").addEventListener("input", (e) => { $("step-val").textContent = e.target.value + " %"; });
 $("step").addEventListener("change", (e) => { settings.step = parseInt(e.target.value, 10); save(); });
@@ -177,7 +189,8 @@ $("preset").addEventListener("change", (e) => { settings.preset = parseInt(e.tar
 function connect(port, inUUID, registerEvent, info, actionInfo) {
   uuid = inUUID;
   try { const ai = JSON.parse(actionInfo); action = ai.action || "";
-        settings = (ai.payload && ai.payload.settings) || {}; } catch (e) { action = ""; }
+        settings = (ai.payload && ai.payload.settings) || {};
+        controller = (ai.payload && ai.payload.controller) || ""; } catch (e) { action = ""; }
   try { const i = JSON.parse(info); lang = String(i.application.language || "en").startsWith("es") ? "es" : "en"; } catch (e) {}
   render();
   ws = new WebSocket("ws://127.0.0.1:" + port);

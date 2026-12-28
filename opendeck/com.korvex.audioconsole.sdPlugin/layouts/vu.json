@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "korvex-vu",
+  "items": [
+    {
+      "key": "title",
+      "type": "text",
+      "rect": [16, 8, 168, 22],
+      "font": { "size": 16, "weight": 600 },
+      "alignment": "left"
+    },
+    {
+      "key": "icon",
+      "type": "pixmap",
+      "rect": [16, 38, 44, 44]
+    },
+    {
+      "key": "value",
+      "type": "text",
+      "rect": [72, 32, 112, 28],
+      "font": { "size": 22, "weight": 600 },
+      "alignment": "right"
+    },
+    {
+      "key": "vu",
+      "type": "bar",
+      "rect": [72, 64, 112, 6],
+      "value": 0,
+      "subtype": 0,
+      "border_w": 0,
+      "bar_bg_c": "#2A2A35",
+      "bar_fill_c": "0:#43B581,0.6:#43B581,0.82:#F0B232,1:#E54D4D"
+    },
+    {
+      "key": "indicator",
+      "type": "bar",
+      "rect": [72, 76, 112, 12],
+      "value": 0,
+      "subtype": 4,
+      "border_w": 0
+    }
+  ]
+}

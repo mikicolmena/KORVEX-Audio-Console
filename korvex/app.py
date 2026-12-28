@@ -152,6 +152,8 @@ def main():
         w.worker.state_updated.connect(server.on_state_updated)
         w.media.changed.connect(server.set_media)
         server.subscribed.connect(w.media.start)
+        server.meters_wanted.connect(w.worker.set_deck_meters)
+        w.worker.deck_peaks.connect(server.on_peaks)
 
     # Ctrl+C en la terminal o SIGTERM (apagado, kill): cerrar limpio para
     # devolver el audio del sistema a su salida original.
