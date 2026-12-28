@@ -273,7 +273,7 @@ def test_server_without_subscribers_costs_nothing(qapp, server, monkeypatch):
         except BlockingIOError: pass
         return bool(out)
     assert pump(qapp, got)
-    assert out[0] == b'state {"x":1}\n' and calls == [1]
+    assert out[0] == b'state {"x":1,"media":{"playing":false,"players":0}}\n' and calls == [1]
     s.close()
 
 

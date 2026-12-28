@@ -92,7 +92,7 @@ def test_deck_state_new_fields():
     st.mic.update({"enabled": True, "active": True, "eq_mode": "simple", "eq": [2, 0, 0],
                    "eq_bypass": False})
     snap = ipc.deck_state(st, "x")
-    assert snap["v"] == 2
+    assert snap["v"] == ipc.PROTOCOL_VERSION
     assert snap["outputs"] == [{"id": "alsa_out", "name": "Scarlett 2i2"}]
     assert snap["output_id"] == "alsa_out"
     assert snap["second"] == {"ready": True, "enabled": True, "volume": 0, "name": "HDMI"}

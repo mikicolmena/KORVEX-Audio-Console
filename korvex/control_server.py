@@ -7,7 +7,7 @@ estado SOLO cuando cambia: sin sondeos ni vúmetros, para no gastar CPU."""
 import time
 from typing import Callable, Dict, Optional
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSlot
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
 from korvex.ipc import MAX_LINE, abstract_name, deck_state, encode_state, peer_allowed
@@ -25,6 +25,7 @@ class ControlServer(QObject):
     # Y entre todas: abrir una conexión nueva por cada ráfaga ya no se salta
     # el límite (cada una empezaba con su ráfaga llena)
     GLOBAL_RATE, GLOBAL_BURST = 300.0, 1000.0
+    subscribed = pyqtSignal()         # alguien quiere el estado (arranca la música)
 
     def __init__(self, path: str, on_action: Callable[[str], None],
                  on_show: Callable[[], None], parent=None, abstract: Optional[str] = ""):
@@ -40,6 +41,8 @@ class ControlServer(QObject):
         self._global = {"tokens": self.GLOBAL_BURST, "t": time.monotonic()}
         self._latest = None               # último AppState sin resumir
         self._snapshot: Optional[dict] = None
+        self._base: Optional[dict] = None     # deck_state del último AppState
+        self.media = {"playing": False, "players": 0}
         self._encoded: bytes = b""
         self._dirty = False               # hay un resumen nuevo sin mandar
         self._last_push = 0.0
@@ -144,6 +147,7 @@ class ControlServer(QObject):
             if not st["sub"]:
                 st["sub"] = True
                 log("IPC", f"cliente suscrito al estado (Stream Deck…): {self.subscribers()}")
+                self.subscribed.emit()
             self._send(c, self._current())
         elif cmd == "ping":
             self._send(c, b"pong\n")
@@ -172,8 +176,17 @@ class ControlServer(QObject):
         """Cada sondeo del motor (250 ms). Si nadie está suscrito solo se
         guarda la referencia (coste cero); si no, se manda solo si cambió."""
         self._latest = state
+        self._maybe_push()
+
+    @pyqtSlot(dict)
+    def set_media(self, info: dict):
+        """La música empezó o dejó de sonar (korvex.media)."""
+        self.media = {"playing": bool(info.get("playing")), "players": int(info.get("players") or 0)}
+        self._maybe_push(force=True)
+
+    def _maybe_push(self, force: bool = False):
         if any(st["sub"] for st in self._clients.values()):
-            if self._refresh() and not self._push_timer.isActive():
+            if self._refresh(force) and not self._push_timer.isActive():
                 wait = self.MIN_PUSH_INTERVAL - (time.monotonic() - self._last_push)
                 if wait <= 0: self._push()
                 else: self._push_timer.start(int(wait * 1000) + 1)
@@ -183,13 +196,17 @@ class ControlServer(QObject):
         self._refresh()
         return self._encoded or encode_state(None)
 
-    def _refresh(self) -> bool:
-        """Recalcula el resumen del último estado. True si cambió."""
+    def _refresh(self, force: bool = False) -> bool:
+        """Recalcula el resumen del último estado (force: aunque no haya
+        AppState nuevo, p. ej. cambió la música). True si cambió."""
         state, self._latest = self._latest, None
-        if state is None: return False
-        try: snap = deck_state(state, APP_VERSION)
-        except Exception as e:
-            log_once("IPC", f"estado: {e}"); return False
+        if state is None and not force: return False
+        if state is not None:
+            try: self._base = deck_state(state, APP_VERSION)
+            except Exception as e:
+                log_once("IPC", f"estado: {e}"); return False
+        if self._base is None: return False
+        snap = dict(self._base, media=dict(self.media))
         if snap == self._snapshot: return False
         self._snapshot = snap
         self._encoded = encode_state(snap)

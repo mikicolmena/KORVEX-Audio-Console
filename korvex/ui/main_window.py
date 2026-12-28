@@ -84,6 +84,8 @@ class MainWindow(QMainWindow):
         self.tray.quit_requested.connect(self.quit_app)
         self.tray.toggle_requested.connect(self._toggle_from_tray)
         self.osd = Osd()
+        from korvex.media import MediaControl
+        self.media = MediaControl(self)
         # Importar una copia de seguridad: se aplica con el audio ya parado,
         # justo antes de reiniciar (ver korvex.app.main)
         self.pending_import: Optional[dict] = None
@@ -217,6 +219,8 @@ class MainWindow(QMainWindow):
                 else: self.showMinimized()
             else:
                 self.show_from_tray()
+        elif act.kind == "media":
+            self.media.command(act.channel)
         elif act.kind == "mic_mute":
             self._send(self.mic_mute_requested)
         elif act.kind == "global":
@@ -469,6 +473,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_shutdown_done", False): return
         self._shutdown_done = True
         try: self.shortcuts.deactivate()   # suelta las teclas globales
+        except Exception: pass
+        try: self.media.stop()
         except Exception: pass
         if self.thread.isRunning():
             # stop() corre en el hilo del worker y, al acabar, cierra ese hilo

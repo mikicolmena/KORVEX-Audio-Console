@@ -76,7 +76,46 @@ def headphones(p: QPainter, s: float, color: QColor):
     p.drawEllipse(QPointF(0.76 * s, 0.66 * s), 0.055 * s, 0.055 * s)
 
 
-def draw(name: str, size: int, glyph, key: bool, extra=None, color=WHITE, ring=None):
+def _tri(p: QPainter, s: float, color: QColor, x0: float, x1: float, y0=0.28, y1=0.72):
+    """Triángulo hacia la derecha (x0 < x1) o la izquierda (x0 > x1)."""
+    path = QPainterPath()
+    path.moveTo(x0 * s, y0 * s); path.lineTo(x1 * s, (y0 + y1) / 2 * s)
+    path.lineTo(x0 * s, y1 * s); path.closeSubpath()
+    p.fillPath(path, color)
+
+
+def play(p: QPainter, s: float, color: QColor):
+    _tri(p, s, color, 0.34, 0.74, 0.24, 0.76)
+
+
+def pause(p: QPainter, s: float, color: QColor):
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(color)
+    for x in (0.30, 0.56):
+        p.drawRoundedRect(QRectF(x * s, 0.24 * s, 0.14 * s, 0.52 * s), 0.03 * s, 0.03 * s)
+
+
+def play_pause(p: QPainter, s: float, color: QColor):
+    """Lista de acciones: ▶❙❙ en pequeño."""
+    _tri(p, s, color, 0.14, 0.48, 0.28, 0.72)
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(color)
+    for x in (0.58, 0.74):
+        p.drawRect(QRectF(x * s, 0.28 * s, 0.10 * s, 0.44 * s))
+
+
+def next_track(p: QPainter, s: float, color: QColor):
+    _tri(p, s, color, 0.20, 0.48); _tri(p, s, color, 0.46, 0.74)
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(color)
+    p.drawRect(QRectF(0.74 * s, 0.28 * s, 0.07 * s, 0.44 * s))
+
+
+def previous_track(p: QPainter, s: float, color: QColor):
+    _tri(p, s, color, 0.80, 0.52); _tri(p, s, color, 0.54, 0.26)
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(color)
+    p.drawRect(QRectF(0.19 * s, 0.28 * s, 0.07 * s, 0.44 * s))
+
+
+def draw(name: str, size: int, glyph, key: bool, extra=None, color=WHITE, ring=None,
+         centered=False):
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
     p = QPainter(img); p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -89,8 +128,10 @@ def draw(name: str, size: int, glyph, key: bool, extra=None, color=WHITE, ring=N
         if ring is not None:
             p.setPen(QPen(ring, 0.04 * s)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(QRectF(0.08 * s, 0.08 * s, 0.84 * s, 0.84 * s), 0.13 * s, 0.13 * s)
-        # El dibujo en la mitad de arriba
-        p.translate(0.22 * s, 0.06 * s); p.scale(0.56, 0.56)
+        if centered:     # teclas que no suelen llevar texto (música)
+            p.translate(0.17 * s, 0.17 * s); p.scale(0.66, 0.66)
+        else:            # el dibujo en la mitad de arriba
+            p.translate(0.22 * s, 0.06 * s); p.scale(0.56, 0.56)
     glyph(p, s, color)
     if extra: extra(p, s)
     p.end()
@@ -106,9 +147,10 @@ def dial(name: str, glyph, color, size=96):
     img.save(os.path.join(OUT, name))
 
 
-def icon_set(base: str, glyph, key=False, extra=None, color=WHITE, ring=None, size=72):
-    draw(f"{base}.png", size, glyph, key, extra, color, ring)
-    draw(f"{base}@2x.png", size * 2, glyph, key, extra, color, ring)
+def icon_set(base: str, glyph, key=False, extra=None, color=WHITE, ring=None, size=72,
+             centered=False):
+    draw(f"{base}.png", size, glyph, key, extra, color, ring, centered)
+    draw(f"{base}@2x.png", size * 2, glyph, key, extra, color, ring, centered)
 
 
 def main():
@@ -139,6 +181,14 @@ def main():
     dial("dial_second_muted.png", second_off, MUTED)
     icon_set("command_key", bolt, key=True, color=MUTED, ring=None)
     icon_set("command_on_key", bolt, key=True, color=WHITE, ring=SUCCESS)
+    # Música: reproducir (en pausa) / pausa (sonando), siguiente y anterior
+    icon_set("playpause", play_pause, size=20)
+    icon_set("next", next_track, size=20)
+    icon_set("previous", previous_track, size=20)
+    icon_set("play_key", play, key=True, color=WHITE, ring=None, centered=True)
+    icon_set("pause_key", pause, key=True, color=WHITE, ring=ACCENT, centered=True)
+    icon_set("next_key", next_track, key=True, color=WHITE, ring=None, centered=True)
+    icon_set("previous_key", previous_track, key=True, color=WHITE, ring=None, centered=True)
     # Icono del plugin y de su categoría: el logo de KORVEX
     logo = QImage(LOGO)
     for name, sz in (("plugin", 28), ("category", 20)):

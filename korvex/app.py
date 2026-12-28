@@ -150,6 +150,8 @@ def main():
     server = ControlServer(_instance_socket_path(), w.handle_action, w.show_from_tray, app)
     if server.listen():
         w.worker.state_updated.connect(server.on_state_updated)
+        w.media.changed.connect(server.set_media)
+        server.subscribed.connect(w.media.start)
 
     # Ctrl+C en la terminal o SIGTERM (apagado, kill): cerrar limpio para
     # devolver el audio del sistema a su salida original.

@@ -1,8 +1,8 @@
 {
   "Name": "KORVEX Audio Console",
-  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal, del micrófono y de la doble salida con las ruedas o las teclas, y órdenes rápidas (mutear todo, ducking, limitador, salidas, ecualizador, modo noche…).",
+  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal, del micrófono y de la doble salida con las ruedas o las teclas, y órdenes rápidas (mutear todo, ducking, limitador, salidas, ecualizador, modo noche…) y la música: reproducir / pausar, siguiente y anterior.",
   "Author": "mikicolmena",
-  "Version": "1.11.5",
+  "Version": "1.11.6",
   "SDKVersion": 2,
   "URL": "https://github.com/mikicolmena/KORVEX-Audio-Console",
   "Icon": "icons/plugin",
@@ -146,6 +146,72 @@
         },
         {
           "Image": "icons/command_on_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "UUID": "com.korvex.audioconsole.playpause",
+      "Name": "Reproducir / Pausa",
+      "Tooltip": "Reproduce o pausa la música que esté sonando (Spotify, el navegador, Jellyfin…)",
+      "Icon": "icons/playpause",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": true,
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "icons/play_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        },
+        {
+          "Image": "icons/pause_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "UUID": "com.korvex.audioconsole.next",
+      "Name": "Siguiente",
+      "Tooltip": "Pasa a la siguiente canción",
+      "Icon": "icons/next",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": true,
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "icons/next_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "UUID": "com.korvex.audioconsole.previous",
+      "Name": "Anterior",
+      "Tooltip": "Vuelve a la canción anterior",
+      "Icon": "icons/previous",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": true,
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "icons/previous_key",
           "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 11

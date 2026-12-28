@@ -14,6 +14,9 @@ Cliente -> KORVEX
                      cambia algo (volumen, mute, micro…), nunca más de 4 veces/s
     ping             responde «pong»
 
+El estado lleva además ``media`` ({"playing": bool, "players": int}, ver
+korvex.media) en cuanto hay alguien suscrito.
+
 Conectar y cerrar sin mandar nada = mostrar la ventana (lo de siempre).
 El socket vive en XDG_RUNTIME_DIR (solo lo puede abrir tu usuario).
 
@@ -28,7 +31,8 @@ proceso de tu usuario.
 import configparser, json, os, socket, struct, time
 from typing import List, Optional
 
-PROTOCOL_VERSION = 2   # 2: mic:set, second:*, output:<salida>; outputs y second en el estado
+PROTOCOL_VERSION = 3   # 2: mic:set, second:*, output:<salida>; outputs y second en el estado
+                       # 3: media:* y «media» en el estado
 MAX_LINE = 4096              # una orden nunca es tan larga: más es basura
 SOCKET_NAME = "korvex-audio-console.sock"
 # Flatpaks que pueden entrar por el socket abstracto (OpenDeck en Flathub)

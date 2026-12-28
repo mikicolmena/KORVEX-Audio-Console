@@ -24,6 +24,8 @@ Formato (el canal es su nombre visible o su sink):
     output:Auriculares  pasar a esa salida (su nombre visible o su sink)
     second:toggle     activar / quitar la doble salida
     second:up, second:down, second:set:80   volumen de la doble salida (second:up:2…)
+    media:playpause   reproducir / pausar la música (Spotify, el navegador…)
+    media:next, media:previous   canción siguiente / anterior
 
 Las de volumen que llegan seguidas (una rueda girando, una tecla que se
 repite) se juntan en una sola (ver VolumeBatch): el motor no se atasca.
@@ -58,6 +60,8 @@ HELP_LINES = (
     ("mic:set:80", N_("volumen exacto del micrófono")),
     ("second:toggle", N_("doble salida sí / no")),
     ("second:up / second:down / second:set:80", N_("volumen de la doble salida")),
+    ("media:playpause", N_("reproducir / pausar la música")),
+    ("media:next / media:previous", N_("canción siguiente / anterior")),
 )
 
 # Órdenes sin canal (además de show y mic:mute)
@@ -66,12 +70,15 @@ GLOBAL_ACTIONS = ("mic:up", "mic:down", "mic:noise", "mic:comp", "mic:eq", "mic:
 # Las que aceptan un número detrás: el paso (up/down, 1-100) o el volumen (set, 0-100)
 STEP_ACTIONS = ("mic:up", "mic:down", "second:up", "second:down")
 SET_ACTIONS = ("mic:set", "second:set")
+# Música (korvex.media): no pasan por el motor de audio
+MEDIA_ACTIONS = ("media:playpause", "media:next", "media:previous")
 
 
 @dataclass(frozen=True)
 class Action:
     kind: str                  # "show", "mute", "up", "down", "set", "eq", "night",
-                               # "mic_mute", "output" (channel = la salida) o
+                               # "mic_mute", "output" (channel = la salida),
+                               # "media" (channel = playpause, next o previous) o
                                # "global" (channel = la orden, p. ej. "duck")
     channel: str = ""
     value: Optional[int] = None   # set y mic:set: volumen; up/down y mic:up…: el paso
@@ -95,6 +102,8 @@ def parse_action(spec: str) -> Optional[Action]:
         return Action("mic_mute")
     if spec in GLOBAL_ACTIONS:
         return Action("global", spec)
+    if spec in MEDIA_ACTIONS:
+        return Action("media", spec.partition(":")[2])
     for cmd in STEP_ACTIONS + SET_ACTIONS:
         if spec.startswith(cmd + ":"):
             num = spec[len(cmd) + 1:].strip()

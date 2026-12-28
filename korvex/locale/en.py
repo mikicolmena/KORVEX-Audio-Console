@@ -567,6 +567,8 @@ EN = {
     "pasar a esa salida de audio": "switch to that audio output",
     "volumen exacto del micrófono": "exact microphone volume",
     "doble salida sí / no": "dual output on / off",
+    "reproducir / pausar la música": "play / pause the music",
+    "canción siguiente / anterior": "next / previous track",
     "volumen de la doble salida": "dual output volume",
     "Esa salida no está conectada: {name}": "That output is not connected: {name}",
     "La doble salida no está configurada (Salida Maestra)":

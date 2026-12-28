@@ -58,6 +58,8 @@ const T = {
         hint_channel: "Rueda: girar = volumen; pulsar o tocar la pantalla = lo que elijas en «Al pulsar».",
         hint_mic: "KORVEX Mic si está activado; si no, el micrófono del sistema.",
         hint_second: "La segunda salida de Salida Maestra (dos auriculares, auriculares + altavoces…).",
+        hint_media: "Controla la música o el vídeo que esté sonando: Spotify, el navegador, Jellyfin, VLC… Si suenan varios, va al último que empezó. Sin ajustes: pon el título que quieras.",
+        old_media: "Actualiza KORVEX Audio Console: los botones de música necesitan la versión 1.11.6 o posterior.",
         press_modes: { mute: "Mute", toggle: "Encender / apagar", up: "Subir un paso",
                        down: "Bajar un paso", set: "Poner un volumen fijo" },
         cmds: { "mute:*": "Mutear / desmutear todo", "mic:mute": "Micrófono: mute",
@@ -76,6 +78,8 @@ const T = {
         hint_channel: "Dial: turn = volume; press or touch the screen = what you pick in “On press”.",
         hint_mic: "KORVEX Mic if enabled; otherwise the system microphone.",
         hint_second: "The second output from Master Output (two headphones, headphones + speakers…).",
+        hint_media: "Controls whatever music or video is playing: Spotify, your browser, Jellyfin, VLC… If several are playing, it goes to the one that started last. No settings: set any title you like.",
+        old_media: "Update KORVEX Audio Console: the music buttons need version 1.11.6 or later.",
         press_modes: { mute: "Mute", toggle: "Turn on / off", up: "Raise one step",
                        down: "Lower one step", set: "Set a fixed volume" },
         cmds: { "mute:*": "Mute / unmute everything", "mic:mute": "Microphone: mute",
@@ -96,7 +100,8 @@ const $ = (id) => document.getElementById(id);
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function save() { send({ event: "setSettings", context: uuid, payload: settings }); }
 function t(k) { return (T[lang] || T.en)[k]; }
-const kind = () => action.split(".").pop();     // channel, mic, second, command
+const kind = () => action.split(".").pop();     // channel, mic, second, command, playpause…
+const MEDIA = ["playpause", "next", "previous"];
 
 function fillSelect(sel, items, current, placeholder, savedName) {
   sel.textContent = "";
@@ -142,6 +147,8 @@ function render() {
   let msg = "", warn = false;
   if (!connected) { msg = flatpak ? t("flatpak") : t("closed"); warn = true; }
   else if (needsV2 && proto < 2) { msg = t("old"); warn = true; }
+  else if (MEDIA.includes(k) && proto < 3) { msg = t("old_media"); warn = true; }
+  else if (MEDIA.includes(k)) msg = t("hint_media");
   else if (k === "mic") msg = t("hint_mic");
   else if (k === "second") msg = t("hint_second");
   else if (k === "channel") msg = t("hint_channel");

@@ -23,7 +23,15 @@ ACTION_CHANNEL = "com.korvex.audioconsole.channel"
 ACTION_MIC = "com.korvex.audioconsole.mic"
 ACTION_SECOND = "com.korvex.audioconsole.second"
 ACTION_COMMAND = "com.korvex.audioconsole.command"
+ACTION_PLAYPAUSE = "com.korvex.audioconsole.playpause"
+ACTION_NEXT = "com.korvex.audioconsole.next"
+ACTION_PREVIOUS = "com.korvex.audioconsole.previous"
 VOLUME_ACTIONS = (ACTION_CHANNEL, ACTION_MIC, ACTION_SECOND)
+# Música (KORVEX ≥ 1.11.6, protocolo 3): la orden la hace KORVEX por MPRIS,
+# así funciona también con OpenDeck en Flatpak (que no ve los reproductores)
+MEDIA_ACTIONS = {ACTION_PLAYPAUSE: "media:playpause", ACTION_NEXT: "media:next",
+                 ACTION_PREVIOUS: "media:previous"}
+MEDIA_PROTO = 3
 
 COALESCE_S = 0.04            # giros: una orden cada 40 ms como mucho por canal
 CONFIRM_S = 0.3              # lo tocado se da por bueno si KORVEX dice lo mismo pasado esto…
@@ -346,6 +354,9 @@ def clean_state(st):
                       and isinstance(o.get("name"), str)][:64]
     for k in ("output", "output_id"):
         if not isinstance(out.get(k), str): out[k] = ""
+    md = st.get("media")
+    out["media"] = {"playing": bool(md.get("playing")),
+                    "players": _int(md.get("players"), 0, 1000, 0)} if isinstance(md, dict) else {}
     return out
 
 
@@ -383,6 +394,7 @@ def target_of(state, key):
     if key[0] == "ch": return next((c for c in state.get("channels") or [] if c["id"] == key[1]), None)
     if key[0] == "mic": return state.get("mic")
     if key[0] == "second": return state.get("second")
+    if key[0] == "media": return state.get("media")
     return None
 
 
@@ -393,6 +405,7 @@ def with_overlay(state, local: dict):
     st["channels"] = [dict(c) for c in state.get("channels") or []]
     st["mic"] = dict(state.get("mic") or {})
     st["second"] = dict(state.get("second") or {})
+    st["media"] = dict(state.get("media") or {})
     for key, o in local.items():
         t = target_of(st, key)
         if t is not None: t.update(o["fields"])
@@ -445,6 +458,11 @@ def render(action: str, settings: dict, state, lang: str = "es") -> dict:
         return {"title": sc.get("name") or t["second"],
                 "value": f"{vol} %" if on else t["off"], "indicator": vol,
                 "state": 0 if on else 1, "level": vol, "muted": not on}
+    if action in MEDIA_ACTIONS:
+        # Solo el estado (reproducir o pausa): el título lo pone quien quiera
+        playing = action == ACTION_PLAYPAUSE and bool((state.get("media") or {}).get("playing"))
+        return {"title": "", "value": "", "indicator": 0, "state": 1 if playing else 0,
+                "level": None, "muted": False}
     cmd = settings.get("command", "mute:*")
     label, is_on = COMMANDS.get(cmd, (cmd, None))
     label = t.get(label, label)
@@ -568,7 +586,7 @@ class Plugin:
         if ev == "willAppear":
             settings = clean_settings(p.get("settings"))
             self.contexts[ctx] = {"action": m.get("action"), "settings": settings,
-                                  "encoder": p.get("controller") == "Encoder"}
+                                  "encoder": p.get("controller") == "Encoder", "ctx": ctx}
             self.sent.pop(ctx, None)
             await self.paint(ctx)
         elif ev == "willDisappear":
@@ -622,6 +640,9 @@ class Plugin:
             await self.flush()
             await self.send_korvex(command_for(settings))
             return
+        if action in MEDIA_ACTIONS:
+            await self.press_media(c)
+            return
         if action not in VOLUME_ACTIONS: return
         mode = press_of(action, settings)
         if mode in ("up", "down"):
@@ -640,6 +661,20 @@ class Plugin:
         else:
             self._set_local(key, mute=not cur.get("mute"))
             await self.send_korvex(volume_command(key, "mute", proto=self.proto))
+
+    async def press_media(self, c):
+        """Música: si no puede ir a ningún sitio (KORVEX cerrado o antiguo,
+        ningún reproductor abierto) la tecla lo dice con el aviso de OpenDeck."""
+        media = (self.state or {}).get("media") or {}
+        if self.kw is None or self.proto < MEDIA_PROTO or not media.get("players"):
+            if c.get("ctx") is not None:
+                await self.ws.send({"event": "showAlert", "context": c["ctx"]})
+            return
+        await self.flush()
+        if c["action"] == ACTION_PLAYPAUSE:
+            cur = target_of(self.view(), ("media",)) or {}
+            self._set_local(("media",), playing=not cur.get("playing"))
+        await self.send_korvex(MEDIA_ACTIONS[c["action"]])
 
     def _set_local(self, key, **fields):
         o = self.local.setdefault(key, {"fields": {}, "t": 0.0})
@@ -725,6 +760,7 @@ class Plugin:
         if fb is not None:
             await self.ws.send({"event": "setFeedback", "context": ctx, "payload": fb})
             return
+        if c["action"] in MEDIA_ACTIONS: return       # su icono y el título que elijas
         title = r["title"] + (f"\n{r['value']}" if r["value"] else "")
         if old is None or (old["title"], old["value"]) != (r["title"], r["value"]):
             await self.ws.send({"event": "setTitle", "context": ctx,

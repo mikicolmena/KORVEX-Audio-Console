@@ -15,6 +15,7 @@ korvex/
 ├── prefs.py                 preferencias de la interfaz (ui.json)
 ├── autostart.py             arranque con el sistema
 ├── shortcuts.py             atajos globales (KDE, kglobalaccel)
+├── media.py                 música: reproducir / pausar, siguiente, anterior (MPRIS)
 ├── actions.py               órdenes de los atajos (mute:, up:, set:, eq:, mic:…, output:next…)
 ├── ipc.py                   canal de control: protocolo, --action sin Qt, estado para la Stream Deck
 ├── control_server.py        servidor del canal de control (instancia única + suscriptores)
@@ -249,6 +250,15 @@ siendo «mostrar la ventana», así que las versiones anteriores de
 - Protocolo 2 (1.11.3): `mic:set`, `second:*` y `output:<salida>`, y en el
   estado `outputs`, `output_id`, `second` y el ecualizador del micro. El
   plugin mira `v` del estado y con un KORVEX antiguo usa lo que había.
+- Protocolo 3 (1.11.6): `media:playpause`, `media:next` y `media:previous`, y
+  en el estado `media` (`playing`, `players`). `korvex/media.py` habla MPRIS
+  por QtDBus en su propio hilo (llamadas de 300 ms como mucho; un
+  reproductor que no contesta se aparta 30 s), arranca con la primera
+  orden o el primer suscriptor (`ControlServer.subscribed`) y se entera de
+  los cambios por las señales `PropertiesChanged` y `NameOwnerChanged`, sin
+  sondeos. A qué reproductor va cada orden lo decide `media.plan` (pausar
+  = todo lo que suena; lo demás, al último que empezó). Se prueba con
+  reproductores falsos bajo `dbus-run-session` (`tests/test_media.py`).
 - **OpenDeck en Flatpak** (1.11.4) no ve `XDG_RUNTIME_DIR`, pero comparte la
   red del equipo (`--share=network`) y con ella los sockets Unix
   abstractos. `ControlServer` abre también `@korvex-audio-console.<uid>`

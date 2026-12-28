@@ -3,6 +3,17 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [1.11.6] — 2026-12-28 · Botones de música en la Stream Deck
+
+- **Tres acciones nuevas en el plugin de OpenDeck: Reproducir / Pausa, Siguiente y Anterior.** Controlan la música o el vídeo que esté sonando: Spotify, el navegador, Jellyfin, VLC… (cualquier reproductor con MPRIS). La orden la da KORVEX, así que funcionan también con OpenDeck en Flatpak.
+- La tecla de reproducir muestra ▶ o ❙❙ según suene algo o no, al momento al pulsarla y también si pausas desde el propio reproductor (KORVEX escucha sus avisos, sin consultar en bucle).
+- Con varios reproductores: pausar pausa todo lo que suena; reproducir, siguiente y anterior van al último que empezó a sonar. Si no hay ninguno abierto o KORVEX está cerrado, la tecla lo dice con el aviso de OpenDeck.
+- Las teclas de música respetan el título que les pongas en OpenDeck.
+- También desde el teclado o scripts: `korvex-audio-console --action media:playpause` (o `media:next`, `media:previous`).
+- A prueba de cuelgues: los reproductores se consultan en un hilo aparte con 300 ms de espera máxima; uno colgado se aparta 30 s y la ventana no se para (probado con un reproductor congelado y ráfagas de órdenes: la ventana nunca se detuvo más de 3 ms).
+- Protocolo del canal de control 3: órdenes `media:*` y `media` en el estado.
+- 618 pruebas superadas (también con reproductores MPRIS falsos en un bus D-Bus propio).
+
 ## [1.11.5] — 2026-12-27 · Revisión a fondo: interfaz y a prueba de burradas
 
 #### Interfaz
