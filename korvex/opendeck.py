@@ -77,13 +77,23 @@ def install_plugin() -> List[str]:
     return done
 
 
+def _vtuple(v: str):
+    """"1.11.6" -> (1, 11, 6); None si no es una versión."""
+    try: return tuple(int(x) for x in v.strip().lstrip("v").split("."))
+    except (ValueError, AttributeError): return None
+
+
 def auto_update() -> List[str]:
     """Al arrancar KORVEX: si el plugin ya está instalado en OpenDeck pero es
-    de otra versión (se actualizó la app), se pone el nuevo. Si no está
-    instalado no se toca nada (eso lo decide el usuario en Ajustes)."""
+    más antiguo (se actualizó la app), se pone el nuevo. Si no está
+    instalado no se toca nada (eso lo decide el usuario en Ajustes). Uno MÁS
+    NUEVO tampoco se toca: antes un KORVEX antiguo volvía a poner su plugin
+    encima del que se había actualizado desde la tienda de OpenDeck."""
     from korvex.meta import APP_VERSION
     v = installed_version()
     if not v or v == APP_VERSION or plugin_source_dir() is None: return []
+    cur, mine = _vtuple(v), _vtuple(APP_VERSION)
+    if cur is not None and mine is not None and cur > mine: return []
     if _version(plugin_source_dir()) != APP_VERSION: return []
     return install_plugin()
 

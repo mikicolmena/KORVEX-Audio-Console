@@ -3,6 +3,10 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
+## [Sin publicar]
+
+- **El plugin de Stream Deck ya no se «actualiza» hacia atrás**: al arrancar, un KORVEX antiguo volvía a poner su plugin encima de uno más nuevo (por ejemplo, actualizado desde la tienda de OpenDeck). Ahora solo lo actualiza si el instalado es más antiguo.
+
 ## [1.11.6] — 2026-12-28 · Vúmetros en las ruedas y botones de música en la Stream Deck
 
 #### Vúmetros en la pantalla de las ruedas (Stream Deck+)

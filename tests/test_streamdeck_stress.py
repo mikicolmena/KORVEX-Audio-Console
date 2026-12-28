@@ -492,6 +492,14 @@ def test_plugin_auto_update(tmp_path, isolated_home):
     data = _json.load(open(m)); data["Version"] = "1.0.0"; _json.dump(data, open(m, "w"))
     assert opendeck.auto_update() == [dest]              # antigua: se actualiza
     assert opendeck.installed_version() == APP_VERSION
+    # Más nueva (actualizada desde la tienda de OpenDeck): no se pisa con la antigua
+    for newer in ("99.0.0", "1.11.10" if APP_VERSION.startswith("1.11.") and
+                  int(APP_VERSION.split(".")[2]) < 10 else "99.1.0"):
+        data = _json.load(open(m)); data["Version"] = newer; _json.dump(data, open(m, "w"))
+        assert opendeck.auto_update() == [] and opendeck.installed_version() == newer
+    # Versión rara: se pone la buena
+    data = _json.load(open(m)); data["Version"] = "beta"; _json.dump(data, open(m, "w"))
+    assert opendeck.auto_update() == [dest]
 
 
 def test_pages_only_update_when_visible(qapp):
