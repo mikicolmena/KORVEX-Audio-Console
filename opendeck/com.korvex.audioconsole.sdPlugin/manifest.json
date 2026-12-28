@@ -1,8 +1,8 @@
 {
   "Name": "KORVEX Audio Console",
-  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal, del micrófono y de la doble salida con las ruedas o las teclas, y órdenes rápidas (mutear todo, ducking, limitador, salidas, ecualizador, modo noche…) y la música: reproducir / pausar, siguiente y anterior.",
+  "Description": "Controla KORVEX Audio Console: volumen y mute de cada canal, del micrófono y de la doble salida con las ruedas o las teclas, y órdenes rápidas (mutear todo, ducking, limitador, salidas, ecualizador, modo noche…) y la música: reproducir / pausar, siguiente, anterior y «Sonando», con la portada de lo que suena.",
   "Author": "mikicolmena",
-  "Version": "1.11.6",
+  "Version": "1.11.7",
   "SDKVersion": 2,
   "URL": "https://github.com/mikicolmena/KORVEX-Audio-Console",
   "Icon": "icons/plugin",
@@ -212,6 +212,26 @@
       "States": [
         {
           "Image": "icons/previous_key",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "UUID": "com.korvex.audioconsole.nowplaying",
+      "Name": "Sonando",
+      "Tooltip": "Muestra la portada de lo que suena (canción, película, vídeo del navegador…) o el icono de su aplicación; al pulsarla reproduce o pausa",
+      "Icon": "icons/nowplaying",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/index.html",
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "icons/nowplaying_key",
           "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 11

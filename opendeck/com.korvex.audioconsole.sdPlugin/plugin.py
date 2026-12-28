@@ -26,12 +26,17 @@ ACTION_COMMAND = "com.korvex.audioconsole.command"
 ACTION_PLAYPAUSE = "com.korvex.audioconsole.playpause"
 ACTION_NEXT = "com.korvex.audioconsole.next"
 ACTION_PREVIOUS = "com.korvex.audioconsole.previous"
+ACTION_NOWPLAYING = "com.korvex.audioconsole.nowplaying"
 VOLUME_ACTIONS = (ACTION_CHANNEL, ACTION_MIC, ACTION_SECOND)
 # Música (KORVEX ≥ 1.11.6, protocolo 3): la orden la hace KORVEX por MPRIS,
 # así funciona también con OpenDeck en Flatpak (que no ve los reproductores)
 MEDIA_ACTIONS = {ACTION_PLAYPAUSE: "media:playpause", ACTION_NEXT: "media:next",
-                 ACTION_PREVIOUS: "media:previous"}
+                 ACTION_PREVIOUS: "media:previous", ACTION_NOWPLAYING: "media:playpause"}
 MEDIA_PROTO = 3
+# «Sonando» (KORVEX ≥ 1.11.7, protocolo 4): la portada de lo que suena, ya
+# dibujada por KORVEX como la imagen de la tecla; pulsar = reproducir / pausar
+NOW_PROTO = 4
+MAX_NOW_IMAGE = 512 << 10
 # Vúmetro en la pantalla de las ruedas (KORVEX ≥ 1.11.6): diseño propio con
 # una barra de nivel encima de la del volumen
 METER_PROTO = 3
@@ -365,6 +370,19 @@ def clean_state(st):
     return out
 
 
+def clean_now(now):
+    """Lo que suena según KORVEX (o None). Las imágenes, solo PNG en data:."""
+    if not isinstance(now, dict): return None
+    out = {}
+    for k in ("image", "image_paused"):
+        v = now.get(k)
+        ok = isinstance(v, str) and v.startswith("data:image/png;base64,") and len(v) <= MAX_NOW_IMAGE
+        out[k] = v if ok else ""
+    for k in ("title", "artist", "player"):
+        out[k] = now[k][:200] if isinstance(now.get(k), str) else ""
+    return out
+
+
 SETTING_STRS = ("channel", "name", "command", "press", "output", "output_name")
 
 
@@ -554,6 +572,8 @@ class Plugin:
         self._last_paint = 0.0
         self.peaks = {}                      # nivel de cada canal (0-100) según KORVEX
         self._meters_asked = None            # lo último pedido a KORVEX («meters …»)
+        self.now = None                      # lo que suena (portada) según KORVEX
+        self._now_asked = None               # lo último pedido («nowplaying on/off»)
 
     @property
     def proto(self) -> int:
@@ -658,12 +678,35 @@ class Plugin:
                             "payload": {"layout": want}})
 
     async def ask_meters(self):
-        """Le dice a KORVEX qué niveles necesitan las ruedas (solo si cambia)."""
+        """Le dice a KORVEX qué niveles necesitan las ruedas (solo si cambia)
+        y si hay alguna tecla «Sonando»."""
+        await self.ask_nowplaying()
         if self.kw is None or self.state is None or self.proto < METER_PROTO: return
         keys = sorted({k for k in (self.meter_key(c) for c in self.contexts.values()) if k})
         if keys == (self._meters_asked or []): return     # conexión nueva = ninguno
         self._meters_asked = keys
         await self.send_line("meters " + ",".join(keys))
+
+    async def ask_nowplaying(self):
+        if self.kw is None or self.state is None or self.proto < NOW_PROTO: return
+        want = any(c["action"] == ACTION_NOWPLAYING for c in self.contexts.values())
+        if want == bool(self._now_asked): return          # conexión nueva = no
+        self._now_asked = want
+        await self.send_line("nowplaying " + ("on" if want else "off"))
+
+    async def paint_now(self, ctx, c, force: bool = False, view=None):
+        """«Sonando»: la portada (oscurecida con ❙❙ si está en pausa) o, sin
+        nada sonando o con KORVEX cerrado, el icono de siempre."""
+        view = self.view() if view is None else view
+        img = ""
+        if view is not None and isinstance(self.now, dict):
+            playing = bool((view.get("media") or {}).get("playing"))
+            img = self.now.get("image" if playing else "image_paused") or ""
+        r = {"image": img}
+        if not force and self.sent.get(ctx) == r: return
+        self.sent[ctx] = r
+        await self.ws.send({"event": "setImage", "context": ctx,
+                            "payload": {"image": img, "target": 0}})
 
     async def paint_meters(self):
         for ctx, c in list(self.contexts.items()):
@@ -698,7 +741,7 @@ class Plugin:
             await self.flush()
             await self.send_korvex(command_for(settings))
             return
-        if action in MEDIA_ACTIONS:
+        if action in MEDIA_ACTIONS:            # también «Sonando»: reproducir / pausar
             await self.press_media(c)
             return
         if action not in VOLUME_ACTIONS: return
@@ -729,7 +772,7 @@ class Plugin:
                 await self.ws.send({"event": "showAlert", "context": c["ctx"]})
             return
         await self.flush()
-        if c["action"] == ACTION_PLAYPAUSE:
+        if c["action"] in (ACTION_PLAYPAUSE, ACTION_NOWPLAYING):
             cur = target_of(self.view(), ("media",)) or {}
             self._set_local(("media",), playing=not cur.get("playing"))
         await self.send_korvex(MEDIA_ACTIONS[c["action"]])
@@ -800,6 +843,8 @@ class Plugin:
     async def paint(self, ctx, force: bool = False, view=None):
         c = self.contexts.get(ctx)
         if c is None or self.ws is None: return
+        if c["action"] == ACTION_NOWPLAYING:
+            await self.paint_now(ctx, c, force, view); return
         try:
             r = render(c["action"], c["settings"], self.view() if view is None else view, self.lang)
             fb = self.feedback(c["action"], r) if c["encoder"] and c["action"] in VOLUME_ACTIONS \
@@ -876,7 +921,12 @@ class Plugin:
                 while True:
                     line = await reader.readline()
                     if not line: break
-                    if line.startswith(b"peaks "):
+                    if line.startswith(b"nowplaying "):
+                        try: now = json.loads(line[11:])
+                        except ValueError: continue
+                        self.now = clean_now(now)
+                        await self.paint_all()
+                    elif line.startswith(b"peaks "):
                         try: pk = json.loads(line[6:])
                         except ValueError: continue
                         if isinstance(pk, dict):
@@ -901,6 +951,7 @@ class Plugin:
                 except Exception: pass
             self.kw = None
             self._meters_asked = None               # al volver se piden otra vez
+            self._now_asked, self.now = None, None
             if self.peaks:
                 self.peaks = {}
                 await self.paint_meters()

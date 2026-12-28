@@ -8,7 +8,7 @@
 Crea canales, asigna cada aplicación a uno y controla su volumen por separado,<br>
 sin tocar la configuración de audio de tu sistema.
 
-[![Versión](https://img.shields.io/badge/versión-1.11.6-5E6AD2?style=for-the-badge)](../../releases/latest)
+[![Versión](https://img.shields.io/badge/versión-1.11.7-5E6AD2?style=for-the-badge)](../../releases/latest)
 [![Plataforma](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-instalación)
 [![PipeWire](https://img.shields.io/badge/PipeWire%20%7C%20PulseAudio-1F1F2A?style=for-the-badge&logo=linux&logoColor=white)](#-requisitos)
 [![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
@@ -260,13 +260,14 @@ En otros escritorios crea un atajo personalizado que ejecute, por ejemplo, <code
 <details>
 <summary><b>¿Cómo la uso con una Stream Deck?</b></summary>
 <br>
-Con <a href="https://github.com/nekename/OpenDeck">OpenDeck</a> (el programa para Stream Deck en Linux; vale su <code>.deb</code> o su Flatpak). En <b>⚙️ Ajustes → Stream Deck (OpenDeck)</b> pulsa <b>Instalar el plugin en OpenDeck</b> (o en una terminal: <code>korvex-audio-console --install-opendeck-plugin</code>) y reinicia OpenDeck. En su lista de acciones aparece <b>KORVEX Audio Console</b> con siete:
+Con <a href="https://github.com/nekename/OpenDeck">OpenDeck</a> (el programa para Stream Deck en Linux; vale su <code>.deb</code> o su Flatpak). En <b>⚙️ Ajustes → Stream Deck (OpenDeck)</b> pulsa <b>Instalar el plugin en OpenDeck</b> (o en una terminal: <code>korvex-audio-console --install-opendeck-plugin</code>) y reinicia OpenDeck. En su lista de acciones aparece <b>KORVEX Audio Console</b> con ocho:
 <ul>
 <li><b>Canal</b>: en una rueda, girar sube o baja el volumen (con el paso que elijas, de 1 a 20 %) y pulsarla o tocar su pantalla mutea; la pantalla muestra el nombre del canal, su volumen, una barra y, encima, <b>su vúmetro</b> (se puede quitar en los ajustes de la rueda). En una tecla se ve el volumen con una barra, y al pulsar hace lo que elijas: mute, subir o bajar un paso, o poner un volumen fijo (por ejemplo, Discord al 30 %).</li>
 <li><b>Micrófono</b>: igual, para KORVEX Mic o, si no lo usas, el micrófono del sistema.</li>
 <li><b>Doble salida</b>: el volumen de la segunda salida (Salida Maestra), y al pulsar la enciende o la apaga.</li>
 <li><b>Orden</b>: mutear todo, el micro (mute, ruido, compresor, ecualizador, oírte), ducking, limitador, siguiente salida, <b>pasar a una salida concreta</b> (auriculares, altavoces…), doble salida, ecualizador o modo noche de un canal, o mostrar KORVEX. La tecla se enciende cuando está activo.</li>
 <li><b>Reproducir / Pausa</b>, <b>Siguiente</b> y <b>Anterior</b>: la música o el vídeo que esté sonando (Spotify, el navegador, Jellyfin, VLC…; cualquier reproductor con MPRIS). Si suenan varios, van al último que empezó. La tecla de reproducir muestra ▶ o ❙❙ según suene o no, también si pausas desde el propio reproductor. Funcionan igual con OpenDeck en Flatpak (la orden la da KORVEX).</li>
+<li><b>Sonando</b>: la tecla enseña la portada de lo que suena (canción, película, vídeo del navegador…) con el icono de su aplicación, o solo el icono si no hay portada; en pausa se oscurece. Al pulsarla reproduce o pausa.</li>
 </ul>
 El plugin no consulta nada en bucle: KORVEX le avisa solo cuando cambia algo. Lo que tocas se ve al momento y, aunque gires muy rápido o muevas dos ruedas a la vez, KORVEX recibe una orden cada 40 ms como mucho por canal, con el volumen exacto que ves. Al actualizar KORVEX, el plugin instalado se actualiza solo (reinicia OpenDeck para cargarlo).
 Con el Flatpak de OpenDeck no hay que tocar nada: desde la 1.11.4 el plugin llega a KORVEX por su cuenta (y KORVEX solo deja entrar a tu usuario y al Flatpak de OpenDeck, no a otras apps). En cada versión, junto al <code>.deb</code>, está también <code>com.korvex.audioconsole.sdPlugin.zip</code> para instalarlo desde OpenDeck (<i>Plugins → Instalar desde archivo</i>).

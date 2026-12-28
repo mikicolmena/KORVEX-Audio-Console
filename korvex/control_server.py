@@ -29,6 +29,7 @@ class ControlServer(QObject):
     meters_wanted = pyqtSignal(list)  # vúmetros que quieren los clientes (todos juntos)
     MAX_METERS = 16                   # por cliente (una Stream Deck+ tiene 4 ruedas)
     METERS_MAX_PENDING = 64 << 10     # cliente que no lee: se saltan niveles, no se cierra
+    nowplaying_wanted = pyqtSignal(bool)  # alguna Stream Deck tiene una tecla «Sonando»
 
     def __init__(self, path: str, on_action: Callable[[str], None],
                  on_show: Callable[[], None], parent=None, abstract: Optional[str] = ""):
@@ -46,6 +47,8 @@ class ControlServer(QObject):
         self._snapshot: Optional[dict] = None
         self._base: Optional[dict] = None     # deck_state del último AppState
         self.media = {"playing": False, "players": 0}
+        self._now_line = b"nowplaying null\n"   # lo que suena, ya codificado
+        self._now_wanted = False
         self._encoded: bytes = b""
         self._dirty = False               # hay un resumen nuevo sin mandar
         self._last_push = 0.0
@@ -94,7 +97,7 @@ class ControlServer(QObject):
                 c.abort(); c.deleteLater(); continue
             self._clients[c] = {"buf": bytearray(), "lines": 0, "sub": False, "done": False,
                                 "tokens": self.ACTION_BURST, "t": time.monotonic(),
-                                "meters": (), "sent_peaks": None}
+                                "meters": (), "sent_peaks": None, "np": False}
             c.readyRead.connect(lambda c=c: self._on_read(c))
             c.disconnected.connect(lambda c=c: self._on_disconnected(c))
             if c.state() != QLocalSocket.LocalSocketState.ConnectedState:
@@ -128,6 +131,7 @@ class ControlServer(QObject):
             self._on_show()                         # abrir la app otra vez = mostrar esta
         self._clients.pop(c, None)
         if st["meters"]: self._sync_meters()
+        if st["np"]: self._sync_nowplaying()
         c.deleteLater()
 
     def _drop(self, c: QLocalSocket):
@@ -135,6 +139,7 @@ class ControlServer(QObject):
         if st is not None:
             st["done"] = True
             if st["meters"]: self._sync_meters()
+            if st["np"]: self._sync_nowplaying()
         c.abort(); c.deleteLater()
 
     # ---------------- Órdenes ----------------
@@ -169,6 +174,15 @@ class ControlServer(QObject):
                 if len(keys) >= self.MAX_METERS: break
             st["meters"], st["sent_peaks"] = tuple(keys), None
             self._sync_meters()
+        elif cmd == "nowplaying":
+            # «nowplaying on»: lo que suena con su portada («nowplaying {…}»)
+            # ahora y cada vez que cambia de canción. «nowplaying off»: ya no.
+            if not self._allow(st): return
+            on = arg.strip() == "on"
+            if on != st["np"]:
+                st["np"] = on
+                self._sync_nowplaying()
+            if on: self._send(c, self._now_line)
         else:
             log_once("IPC", f"orden desconocida: {cmd[:40]!r}")
 
@@ -205,6 +219,24 @@ class ControlServer(QObject):
             if c.bytesToWrite() > self.METERS_MAX_PENDING: continue   # ya le llegarán los siguientes
             st["sent_peaks"] = mine
             self._send(c, ("peaks " + json.dumps(mine, separators=(",", ":")) + "\n").encode())
+
+    # ---------------- «Sonando» ----------------
+    def _sync_nowplaying(self):
+        want = any(st["np"] for st in self._clients.values())
+        if want != self._now_wanted:
+            self._now_wanted = want
+            self.nowplaying_wanted.emit(want)
+
+    @pyqtSlot(object)
+    def set_nowplaying(self, info):
+        """Cambió lo que suena (korvex.media): solo a quien lo pidió. Se
+        manda al cambiar de canción, no al pausar (eso va en «media»)."""
+        line = ("nowplaying " + json.dumps(info, separators=(",", ":")) + "\n").encode() \
+            if isinstance(info, dict) else b"nowplaying null\n"
+        if line == self._now_line: return
+        self._now_line = line
+        for c, st in list(self._clients.items()):
+            if st["np"]: self._send(c, line)
 
     # ---------------- Estado ----------------
     @pyqtSlot(object)

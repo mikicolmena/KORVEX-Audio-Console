@@ -65,6 +65,8 @@ const T = {
         hint_second: "La segunda salida de Salida Maestra (dos auriculares, auriculares + altavoces…).",
         hint_media: "Controla la música o el vídeo que esté sonando: Spotify, el navegador, Jellyfin, VLC… Si suenan varios, va al último que empezó. Sin ajustes: pon el título que quieras.",
         old_media: "Actualiza KORVEX Audio Console: los botones de música necesitan la versión 1.11.6 o posterior.",
+        hint_now: "Enseña la portada de lo que suena (canción, película, vídeo del navegador…) o el icono de su aplicación; oscurecida si está en pausa. Al pulsarla, reproduce o pausa.",
+        old_now: "Actualiza KORVEX Audio Console: «Sonando» necesita la versión 1.11.7 o posterior.",
         press_modes: { mute: "Mute", toggle: "Encender / apagar", up: "Subir un paso",
                        down: "Bajar un paso", set: "Poner un volumen fijo" },
         cmds: { "mute:*": "Mutear / desmutear todo", "mic:mute": "Micrófono: mute",
@@ -86,6 +88,8 @@ const T = {
         hint_second: "The second output from Master Output (two headphones, headphones + speakers…).",
         hint_media: "Controls whatever music or video is playing: Spotify, your browser, Jellyfin, VLC… If several are playing, it goes to the one that started last. No settings: set any title you like.",
         old_media: "Update KORVEX Audio Console: the music buttons need version 1.11.6 or later.",
+        hint_now: "Shows the artwork of whatever is playing (song, film, browser video…) or its app's icon; dimmed while paused. Press it to play or pause.",
+        old_now: "Update KORVEX Audio Console: «Now playing» needs version 1.11.7 or later.",
         press_modes: { mute: "Mute", toggle: "Turn on / off", up: "Raise one step",
                        down: "Lower one step", set: "Set a fixed volume" },
         cmds: { "mute:*": "Mute / unmute everything", "mic:mute": "Microphone: mute",
@@ -158,6 +162,8 @@ function render() {
   let msg = "", warn = false;
   if (!connected) { msg = flatpak ? t("flatpak") : t("closed"); warn = true; }
   else if (needsV2 && proto < 2) { msg = t("old"); warn = true; }
+  else if (k === "nowplaying" && proto < 4) { msg = t("old_now"); warn = true; }
+  else if (k === "nowplaying") msg = t("hint_now");
   else if (MEDIA.includes(k) && proto < 3) { msg = t("old_media"); warn = true; }
   else if (MEDIA.includes(k)) msg = t("hint_media");
   else if (k === "mic") msg = t("hint_mic");

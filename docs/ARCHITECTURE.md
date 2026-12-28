@@ -16,6 +16,7 @@ korvex/
 ├── autostart.py             arranque con el sistema
 ├── shortcuts.py             atajos globales (KDE, kglobalaccel)
 ├── media.py                 música: reproducir / pausar, siguiente, anterior (MPRIS)
+├── nowplaying.py            «Sonando»: qué reproductor, su portada y la imagen de la tecla
 ├── actions.py               órdenes de los atajos (mute:, up:, set:, eq:, mic:…, output:next…)
 ├── ipc.py                   canal de control: protocolo, --action sin Qt, estado para la Stream Deck
 ├── control_server.py        servidor del canal de control (instancia única + suscriptores)
@@ -268,6 +269,16 @@ siendo «mostrar la ventana», así que las versiones anteriores de
   servidor manda a cada cliente sus niveles (`peaks {…}`), saltándose al que
   no lee. El plugin usa un diseño propio (`layouts/vu.json`, cargado con
   `setFeedbackLayout`) y repinta solo la barra `vu`.
+- **«Sonando»** (protocolo 4): el plugin manda `nowplaying on` mientras haya
+  alguna tecla «Sonando»; `ControlServer` lo junta (`nowplaying_wanted`) y
+  `MediaControl.set_nowplaying` hace que el hilo de la música lea también
+  los metadatos del reproductor que se enseña (`nowplaying.pick`: el que
+  suena, mejor si tiene portada) y su portada (`data:` y `file://` al
+  momento, `http(s)://` con `QNetworkAccessManager`, 10 MB como mucho). La
+  imagen de la tecla (144 px, sonando y en pausa) se dibuja en el hilo de la
+  interfaz (`nowplaying.key_images`, que usa el tema de iconos para el de la
+  aplicación) y sale como `nowplaying {…}` solo al cambiar de canción; pausar
+  va en `media.playing` y el plugin elige la imagen.
 - **OpenDeck en Flatpak** (1.11.4) no ve `XDG_RUNTIME_DIR`, pero comparte la
   red del equipo (`--share=network`) y con ella los sockets Unix
   abstractos. `ControlServer` abre también `@korvex-audio-console.<uid>`

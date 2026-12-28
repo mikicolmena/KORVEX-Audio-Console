@@ -154,6 +154,8 @@ def main():
         server.subscribed.connect(w.media.start)
         server.meters_wanted.connect(w.worker.set_deck_meters)
         w.worker.deck_peaks.connect(server.on_peaks)
+        server.nowplaying_wanted.connect(w.media.set_nowplaying)
+        w.media.nowplaying.connect(server.set_nowplaying)
 
     # Ctrl+C en la terminal o SIGTERM (apagado, kill): cerrar limpio para
     # devolver el audio del sistema a su salida original.

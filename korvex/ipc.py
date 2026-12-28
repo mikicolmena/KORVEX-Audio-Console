@@ -16,6 +16,11 @@ Cliente -> KORVEX
     meters a,b       manda los niveles de esos canales (su sink, o «mic») como
                      «peaks {"korvex_ch_x": 0-100, …}», ~15 veces/s y solo si
                      cambian; «meters» a secas deja de mandarlos
+    nowplaying on    manda lo que suena: «nowplaying {"id", "title", "artist",
+                     "player", "image", "image_paused"}» (las imágenes, PNG
+                     de la tecla en data:) o «nowplaying null» si no hay
+                     reproductores; ahora y al cambiar de canción.
+                     «nowplaying off» deja de mandarlo
 
 El estado lleva además ``media`` ({"playing": bool, "players": int}, ver
 korvex.media) en cuanto hay alguien suscrito.
@@ -34,8 +39,9 @@ proceso de tu usuario.
 import configparser, json, os, socket, struct, time
 from typing import List, Optional
 
-PROTOCOL_VERSION = 3   # 2: mic:set, second:*, output:<salida>; outputs y second en el estado
+PROTOCOL_VERSION = 4   # 2: mic:set, second:*, output:<salida>; outputs y second en el estado
                        # 3: media:* y «media» en el estado; meters / peaks (vúmetros)
+                       # 4: nowplaying (portada de lo que suena)
 MAX_LINE = 4096              # una orden nunca es tan larga: más es basura
 SOCKET_NAME = "korvex-audio-console.sock"
 # Flatpaks que pueden entrar por el socket abstracto (OpenDeck en Flathub)

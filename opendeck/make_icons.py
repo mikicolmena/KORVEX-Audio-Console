@@ -114,6 +114,20 @@ def previous_track(p: QPainter, s: float, color: QColor):
     p.drawRect(QRectF(0.19 * s, 0.28 * s, 0.07 * s, 0.44 * s))
 
 
+def note(p: QPainter, s: float, color: QColor):
+    """♫ (lo que suena; la portada llega después)."""
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(color)
+    for cx in (0.34, 0.70):
+        p.save(); p.translate(cx * s, 0.70 * s); p.rotate(-20)
+        p.drawEllipse(QRectF(-0.12 * s, -0.085 * s, 0.24 * s, 0.17 * s)); p.restore()
+    p.drawRect(QRectF(0.40 * s, 0.22 * s, 0.06 * s, 0.48 * s))
+    p.drawRect(QRectF(0.76 * s, 0.14 * s, 0.06 * s, 0.48 * s))
+    beam = QPainterPath()
+    beam.moveTo(0.40 * s, 0.22 * s); beam.lineTo(0.82 * s, 0.14 * s)
+    beam.lineTo(0.82 * s, 0.26 * s); beam.lineTo(0.40 * s, 0.34 * s); beam.closeSubpath()
+    p.fillPath(beam, color)
+
+
 def draw(name: str, size: int, glyph, key: bool, extra=None, color=WHITE, ring=None,
          centered=False):
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
@@ -189,6 +203,8 @@ def main():
     icon_set("pause_key", pause, key=True, color=WHITE, ring=ACCENT, centered=True)
     icon_set("next_key", next_track, key=True, color=WHITE, ring=None, centered=True)
     icon_set("previous_key", previous_track, key=True, color=WHITE, ring=None, centered=True)
+    icon_set("nowplaying", note, size=20)
+    icon_set("nowplaying_key", note, key=True, color=MUTED, ring=None, centered=True)
     # Icono del plugin y de su categoría: el logo de KORVEX
     logo = QImage(LOGO)
     for name, sz in (("plugin", 28), ("category", 20)):

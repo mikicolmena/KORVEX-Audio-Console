@@ -160,7 +160,7 @@ def test_plugin_media_press():
 
     async def go():
         pl = make_plugin(p, deck(players=1))
-        for action in p.MEDIA_ACTIONS:
+        for action in (p.ACTION_PLAYPAUSE, p.ACTION_NEXT, p.ACTION_PREVIOUS):
             await pl.on_event({"event": "willAppear", "action": action, "context": action,
                                "payload": {"controller": "Keypad", "settings": {}}})
         ws = pl.ws.sent
@@ -227,7 +227,7 @@ def test_manifest_has_media_actions():
                    .read_text(encoding="utf-8"))
     by = {a["UUID"]: a for a in m["Actions"]}
     p = load_plugin()
-    for uuid in p.MEDIA_ACTIONS:
+    for uuid in (p.ACTION_PLAYPAUSE, p.ACTION_NEXT, p.ACTION_PREVIOUS):   # «Sonando», aparte
         assert by[uuid]["Controllers"] == ["Keypad"] and by[uuid]["SupportedInMultiActions"]
     assert len(by[p.ACTION_PLAYPAUSE]["States"]) == 2
 

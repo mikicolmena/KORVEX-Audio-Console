@@ -3,8 +3,9 @@
 Todas las versiones de KORVEX Audio Console. Cada una se publica en
 [GitHub Releases](https://github.com/mikicolmena/KORVEX-Audio-Console/releases) con su `.deb`.
 
-## [Sin publicar]
+## [1.11.7] — 2026-12-28 · Tecla «Sonando» con la portada de lo que suena
 
+- **Nueva tecla «Sonando» para la Stream Deck**: enseña la portada de lo que suena (la carátula de la canción, el póster de la película en Jellyfin, la miniatura del vídeo de YouTube en el navegador…) con el icono de su aplicación en una esquina; si no hay portada, el icono de la aplicación en grande. En pausa se oscurece y lleva ❙❙. Al pulsarla reproduce o pausa. La portada la lee y dibuja KORVEX (también con OpenDeck en Flatpak) y solo mientras haya una tecla «Sonando»; se manda al cambiar de canción, no en cada pausa.
 - **El plugin de Stream Deck ya no se «actualiza» hacia atrás**: al arrancar, un KORVEX antiguo volvía a poner su plugin encima de uno más nuevo (por ejemplo, actualizado desde la tienda de OpenDeck). Ahora solo lo actualiza si el instalado es más antiguo.
 
 ## [1.11.6] — 2026-12-28 · Vúmetros en las ruedas y botones de música en la Stream Deck
